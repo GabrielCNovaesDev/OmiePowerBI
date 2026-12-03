@@ -194,7 +194,9 @@ export async function exportarExcel(arquivo: string, planilhas: ExpPlanilha[]) {
     for (const l of p.rodape ?? []) escrever(l, true);
 
     ws.views = [{ state: "frozen", xSplit: p.colunasFixas, ySplit: fimCab }];
-    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+    // sem fitToPage: junto com outlineProperties o exceljs grava o sheetPr fora da
+    // ordem do schema e o Excel recusa a aba ("erro XML")
+    ws.pageSetup = { orientation: "landscape", paperSize: 9 };
   }
 
   const buf = await wb.xlsx.writeBuffer();
