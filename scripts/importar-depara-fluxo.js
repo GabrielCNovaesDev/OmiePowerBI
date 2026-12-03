@@ -37,9 +37,14 @@ async function main() {
   const semPar = [];
   for (const c of cats) {
     const entrada = c.codigo.startsWith("1.");
-    const hit = depara.find(
-      (d) => norm(d.categoria) === norm(c.descricao) && norm(d.tipo).startsWith(entrada ? "entrada" : "saida")
-    );
+    // O tipo da planilha desempata nomes que existem em entradas e em saídas.
+    // Quando o nome é único, casa só pelo nome: a planilha pode mandar uma
+    // categoria de entrada para o bloco de pagamentos (ex.: devolução de compra
+    // abatendo custos), e o tipo gravado é o da planilha.
+    const mesmoNome = depara.filter((d) => norm(d.categoria) === norm(c.descricao));
+    const hit =
+      mesmoNome.find((d) => norm(d.tipo).startsWith(entrada ? "entrada" : "saida")) ??
+      (mesmoNome.length === 1 ? mesmoNome[0] : undefined);
     if (!hit) {
       semPar.push(`${c.codigo} ${c.descricao}${c.conta_inativa === "S" ? " (inativa)" : ""}`);
       continue;
