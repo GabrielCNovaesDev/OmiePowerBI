@@ -16,6 +16,20 @@ function safeNextPath(raw: string | null | undefined): string {
   }
 }
 
+// O login é enviado por JavaScript (sem navegar o formulário), e aí o Chrome
+// nem sempre percebe que deu certo e não oferece salvar a senha. Depois do
+// login aceito, entregamos a credencial ao gerenciador de senhas pela
+// Credential Management API (Chrome/Edge); nos outros navegadores não faz nada.
+async function salvarNoNavegador(form: HTMLFormElement) {
+  try {
+    const w = window as unknown as { PasswordCredential?: new (f: HTMLFormElement) => Credential };
+    if (!w.PasswordCredential || !navigator.credentials?.store) return;
+    await navigator.credentials.store(new w.PasswordCredential(form));
+  } catch {
+    // salvar a senha é só conveniência; o login já deu certo
+  }
+}
+
 export function LoginForm() {
   const params = useSearchParams();
   const [error, setError] = useState<string | null>(
@@ -42,16 +56,28 @@ export function LoginForm() {
       setError("E-mail ou senha inválidos, ou usuário inativo.");
       return;
     }
+    await salvarNoNavegador(e.currentTarget);
     window.location.assign(safeNextPath(result?.url || callbackUrl));
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-8 space-y-4">
+    <form
+      id="login"
+      method="post"
+      action="/api/auth/callback/credentials"
+      onSubmit={onSubmit}
+      autoComplete="on"
+      className="mt-8 space-y-4"
+    >
       <label className="block text-sm text-white/80">
         E-mail
         <input
+          id="email"
           name="email"
           type="email"
+          inputMode="email"
+          autoCapitalize="none"
+          spellCheck={false}
           required
           autoComplete="username"
           className="mt-1 w-full rounded border border-white/20 bg-white/5 px-3 py-2 text-white outline-none focus:border-cyan"
@@ -60,6 +86,7 @@ export function LoginForm() {
       <label className="block text-sm text-white/80">
         Senha
         <input
+          id="password"
           name="password"
           type="password"
           required

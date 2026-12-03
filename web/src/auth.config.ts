@@ -27,7 +27,8 @@ declare module "next-auth" {
 
 export const authConfig = {
   trustHost: true,
-  session: { strategy: "jwt", maxAge: 60 * 60 * 12 },
+  // 30 dias sem uso até pedir login de novo; cada acesso renova o prazo
+  session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 30 },
   pages: { signIn: "/login" },
   providers: [],
   callbacks: {
