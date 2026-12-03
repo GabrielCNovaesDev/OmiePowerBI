@@ -15,6 +15,7 @@ import {
 import { hrefWith, readParams } from "@/lib/params";
 import { oneParam } from "@/lib/params-shared";
 import { cashForecastTo, todayISO } from "@/lib/period";
+import { rotuloEmpresas } from "@/lib/tenant";
 import Link from "next/link";
 import { cn } from "@/lib/format";
 
@@ -26,6 +27,12 @@ export default async function FluxoPage({
   const { period, filter, raw, tenant } = await readParams(searchParams);
   const comPrevisto = !tenant.modulosDesativados.includes("fluxo_previsto");
   const modo = comPrevisto ? oneParam(raw, "modo") || "atual" : "atual";
+  const empresa = rotuloEmpresas(tenant);
+  const exportInfo = (rotuloModo: string) => ({
+    titulo: `Fluxo de Caixa ${rotuloModo} — Detalhamento`,
+    contexto: [empresa, `Período: ${period.label}`].filter(Boolean),
+    arquivo: ["fluxo-caixa", rotuloModo, empresa, period.label].join(" "),
+  });
 
   if (modo === "previsto") {
     const to = cashForecastTo(period);
@@ -46,6 +53,7 @@ export default async function FluxoPage({
           months={months}
           nodes={nodes}
           hint="Valores em aberto. Clique na linha para abrir sub-grupo, categoria e fornecedor."
+          exportInfo={exportInfo("Previsto")}
         />
       </div>
     );
@@ -71,6 +79,7 @@ export default async function FluxoPage({
           months={months}
           nodes={nodes}
           hint="Até o mês corrente: extrato. Deste mês em diante: títulos em aberto (vencidos entram no mês atual)."
+          exportInfo={exportInfo("Atual + Previsto")}
         />
       </div>
     );
@@ -86,7 +95,7 @@ export default async function FluxoPage({
       <PageHeader kicker="Dashboards" title="Fluxo de Caixa" subtitle={`${period.label} · realizado de extrato/baixas Omie`} />
       {comPrevisto ? <ModeSwitch current="atual" raw={raw} /> : null}
       <FluxoResumo title="Fluxo de Caixa Atual" months={months} />
-      <FluxoDrilldown months={months} nodes={nodes} />
+      <FluxoDrilldown months={months} nodes={nodes} exportInfo={exportInfo("Atual")} />
     </div>
   );
 }

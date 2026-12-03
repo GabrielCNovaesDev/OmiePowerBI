@@ -5,6 +5,18 @@ import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/format";
 import type { FclColuna, FclLinha, FluxoLivre } from "@/lib/fluxo-livre";
 import { FluxoLivreDetalhe, type FclCelula } from "@/components/fluxo-livre-detalhe";
+import { ExportMenu, type FormatoExport } from "@/components/export-menu";
+import type { ExpCabecalho, ExpLinha, ExpPlanilha } from "@/lib/exportar";
+
+export type FclExportInfo = { titulo: string; contexto: string[]; arquivo: string };
+
+const ESTILO_EXPORT: Record<FclLinha["tipo"], ExpLinha["estilo"]> = {
+  saldo: "saldo",
+  total: "total",
+  grupo: "grupo",
+  subgrupo: "subgrupo",
+  conta: "normal",
+};
 
 type Sub = "real" | "prev" | "proj";
 
@@ -62,7 +74,7 @@ function fundo(l: FclLinha): string {
   return l.tipo === "saldo" ? "bg-header" : l.tipo === "total" ? "bg-[#e3f1ea]" : l.tipo === "grupo" ? "bg-paper" : "bg-card";
 }
 
-export function FluxoLivreTabela({ dados }: { dados: FluxoLivre }) {
+export function FluxoLivreTabela({ dados, exportInfo }: { dados: FluxoLivre; exportInfo?: FclExportInfo }) {
   const [ativos, setAtivos] = useState<Sub[]>(["real", "prev", "proj"]);
   const [emMil, setEmMil] = useState(false);
   const [celula, setCelula] = useState<FclCelula | null>(null);
@@ -120,6 +132,45 @@ export function FluxoLivreTabela({ dados }: { dados: FluxoLivre }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  async function exportar(formato: FormatoExport) {
+    if (!exportInfo) return;
+    const { exportarExcel, exportarPdf, nomeArquivo } = await import("@/lib/exportar");
+    const linha1: ExpCabecalho[] = [{ texto: "Fluxo de caixa livre", rowSpan: 2 }];
+    if (subsMedia.length) linha1.push({ texto: "Média mensal", colSpan: subsMedia.length });
+    for (const { c, subs } of cols) linha1.push({ texto: c.atual ? `${c.rotulo} (mês atual)` : c.rotulo, colSpan: subs.length });
+    const linha2: ExpCabecalho[] = [
+      ...subsMedia.map((s) => ({ texto: SUB_ROTULO[s] })),
+      ...cols.flatMap(({ c, subs }) => subs.map((s) => ({ texto: c.tipo === "venc" ? "A realizar" : SUB_ROTULO[s] }))),
+    ];
+    const linhas: ExpLinha[] = dados.linhas.map((l) => ({
+      celulas: [
+        l.rotulo,
+        ...subsMedia.map((s) => mediaDe(l, s, dados.colunas)),
+        ...cols.flatMap(({ c, subs }) => subs.map((s) => valorDe(l, c, s))),
+      ],
+      nivel: l.nivel,
+      estilo: ESTILO_EXPORT[l.tipo],
+      oculta: !visivel(l),
+    }));
+    const exibicao = `Exibição: ${ativos.map((s) => SUB_ROTULO[s]).join(", ")}${emMil ? " · valores em R$ mil" : " · valores em R$"}`;
+    const planilha: ExpPlanilha = {
+      nome: `FCL ${dados.ano}`,
+      titulo: exportInfo.titulo,
+      contexto: [...exportInfo.contexto, exibicao],
+      cabecalho: [linha1, linha2],
+      linhas,
+      formatoExcel: emMil ? "#,##0.0,;(#,##0.0,);0" : "#,##0;(#,##0);0",
+      formatoPdf: (v) => fmt(v, emMil) || "",
+      cores: "negativo",
+      colunasFixas: 1 + subsMedia.length,
+      larguraRotulo: 44,
+      larguraValor: 13,
+    };
+    const arquivo = nomeArquivo(exportInfo.arquivo, emMil ? "mil" : "");
+    if (formato === "excel") await exportarExcel(arquivo, [planilha]);
+    else await exportarPdf(arquivo, planilha, formato === "pdf-tela" ? "tela" : "tudo");
+  }
+
   const estiloMedia = (i: number) => ({ left: largNome + i * LARG_MEDIA, width: LARG_MEDIA, minWidth: LARG_MEDIA, maxWidth: LARG_MEDIA });
 
   return (
@@ -146,6 +197,11 @@ export function FluxoLivreTabela({ dados }: { dados: FluxoLivre }) {
         <button type="button" onClick={() => setFechados({})} className="rounded border border-line px-2 py-1 hover:border-cyan">
           Tudo
         </button>
+        {exportInfo ? (
+          <div className="ml-auto">
+            <ExportMenu onExport={exportar} />
+          </div>
+        ) : null}
       </div>
 
       <div className="overflow-x-auto rounded-md border border-line bg-card">

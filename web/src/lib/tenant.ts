@@ -126,3 +126,12 @@ export function empresaFromHeaders(urlHeader: string | null): string | undefined
     return undefined;
   }
 }
+
+// Nome das empresas selecionadas, para títulos de relatórios exportados.
+export function rotuloEmpresas(tenant: Tenant): string {
+  const sel = tenant.empresas.filter((e) => tenant.selectedKeys.includes(e.app_key));
+  if (sel.length === 1) return sel[0]!.apelido;
+  if (sel.length > 1 && sel.length === tenant.empresas.length) return `Consolidado (${sel.length} empresas)`;
+  if (sel.length > 1) return sel.map((e) => e.apelido).join(", ");
+  return "";
+}

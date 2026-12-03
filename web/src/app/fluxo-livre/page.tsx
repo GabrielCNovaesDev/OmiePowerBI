@@ -5,6 +5,7 @@ import { getFluxoLivre } from "@/lib/fluxo-livre";
 import { hrefWith, readParams } from "@/lib/params";
 import { oneParam } from "@/lib/params-shared";
 import { todayISO } from "@/lib/period";
+import { rotuloEmpresas } from "@/lib/tenant";
 import Link from "next/link";
 
 export default async function FluxoLivrePage({
@@ -12,11 +13,13 @@ export default async function FluxoLivrePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { filter, raw } = await readParams(searchParams);
+  const { filter, raw, tenant } = await readParams(searchParams);
   const anoAtual = Number(todayISO().slice(0, 4));
   const pedido = Number(oneParam(raw, "ano"));
   const ano = pedido >= 2000 && pedido <= anoAtual + 1 ? pedido : anoAtual;
   const dados = await getFluxoLivre(ano, filter);
+  const empresa = rotuloEmpresas(tenant);
+  const contas = filter.contas?.length ? "contas escolhidas no filtro" : "todas as contas";
 
   return (
     <div className="space-y-4">
@@ -46,7 +49,14 @@ export default async function FluxoLivrePage({
           Esta empresa ainda não tem o de/para de categorias do FCL. Tudo aparece como Não classificado.
         </p>
       ) : null}
-      <FluxoLivreTabela dados={dados} />
+      <FluxoLivreTabela
+        dados={dados}
+        exportInfo={{
+          titulo: `Fluxo de Caixa Livre ${ano}`,
+          contexto: [empresa, `Ano: ${ano} · realizado do extrato + a realizar dos títulos em aberto · ${contas}`].filter(Boolean),
+          arquivo: ["fluxo-caixa-livre", String(ano), empresa].join(" "),
+        }}
+      />
     </div>
   );
 }

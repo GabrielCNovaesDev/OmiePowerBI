@@ -5,6 +5,60 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Card, Signed } from "@/components/ui";
 import { cn, money } from "@/lib/format";
 import type { FluxoDrillNode } from "@/lib/dash";
+import { ExportMenu, type FormatoExport } from "@/components/export-menu";
+import type { ExpLinha, ExpPlanilha } from "@/lib/exportar";
+
+export type ExportInfo = { titulo: string; contexto: string[]; arquivo: string };
+
+const METRIC_LABEL: Record<FluxoMetric, string> = { entrada: "Entrada", saida: "Saída", resultado: "Resultado" };
+const LEVEL_ESTILO: Record<FluxoDrillNode["level"], ExpLinha["estilo"]> = {
+  grupo: "grupo",
+  subgrupo: "subgrupo",
+  categoria: "normal",
+  fornecedor: "detalhe",
+};
+
+function planilhaDrill(
+  months: Array<{ mes: string; label: string }>,
+  nodes: FluxoDrillNode[],
+  open: Record<string, boolean>,
+  metric: FluxoMetric,
+  info: ExportInfo
+): ExpPlanilha {
+  const linhas: ExpLinha[] = [];
+  const walk = (list: FluxoDrillNode[], depth: number, oculta: boolean) => {
+    for (const n of list) {
+      linhas.push({
+        celulas: [
+          n.nome,
+          ...months.map((m) => metricValue(n.byMonth[m.mes]?.entrada ?? 0, n.byMonth[m.mes]?.saida ?? 0, metric)),
+          metricValue(n.entrada, n.saida, metric),
+        ],
+        nivel: depth,
+        estilo: LEVEL_ESTILO[n.level],
+        oculta,
+      });
+      walk(n.children, depth + 1, oculta || !open[n.key]);
+    }
+  };
+  walk(nodes, 0, false);
+  const totalMes = months.map((m) =>
+    nodes.reduce((s, row) => s + metricValue(row.byMonth[m.mes]?.entrada ?? 0, row.byMonth[m.mes]?.saida ?? 0, metric), 0)
+  );
+  const total = nodes.reduce((s, row) => s + metricValue(row.entrada, row.saida, metric), 0);
+  return {
+    nome: METRIC_LABEL[metric],
+    titulo: `${info.titulo} — ${METRIC_LABEL[metric]}`,
+    contexto: info.contexto,
+    cabecalho: [[{ texto: "Grupo / sub-grupo / categoria / fornecedor" }, ...months.map((m) => ({ texto: m.label })), { texto: "Total" }]],
+    linhas,
+    rodape: nodes.length ? [{ celulas: ["Total", ...totalMes, total], nivel: 0, estilo: "total" }] : [],
+    formatoExcel: '"R$" #,##0.00;-"R$" #,##0.00',
+    formatoPdf: (v) => money(v),
+    cores: metric === "resultado" ? "sinal" : "negativo",
+    colunasFixas: 1,
+  };
+}
 
 export type FluxoMetric = "entrada" | "saida" | "resultado";
 
@@ -30,10 +84,12 @@ export function FluxoDrilldown({
   months,
   nodes,
   hint,
+  exportInfo,
 }: {
   months: Array<{ mes: string; label: string }>;
   nodes: FluxoDrillNode[];
   hint?: string;
+  exportInfo?: ExportInfo;
 }) {
   const [metric, setMetric] = useState<FluxoMetric>("resultado");
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -60,6 +116,25 @@ export function FluxoDrilldown({
   }
 
   const anyOpen = Object.values(open).some(Boolean);
+
+  async function exportar(formato: FormatoExport) {
+    if (!exportInfo) return;
+    const { exportarExcel, exportarPdf, nomeArquivo } = await import("@/lib/exportar");
+    if (formato === "excel") {
+      // uma aba por métrica, começando pela que está na tela
+      const ordem: FluxoMetric[] = [metric, ...(["resultado", "entrada", "saida"] as FluxoMetric[]).filter((m) => m !== metric)];
+      await exportarExcel(
+        nomeArquivo(exportInfo.arquivo),
+        ordem.map((m) => planilhaDrill(months, nodes, open, m, exportInfo))
+      );
+    } else {
+      await exportarPdf(
+        nomeArquivo(exportInfo.arquivo, METRIC_LABEL[metric]),
+        planilhaDrill(months, nodes, open, metric, exportInfo),
+        formato === "pdf-tela" ? "tela" : "tudo"
+      );
+    }
+  }
 
   return (
     <Card>
@@ -89,6 +164,7 @@ export function FluxoDrilldown({
               {item.label}
             </button>
           ))}
+          {exportInfo ? <ExportMenu onExport={exportar} /> : null}
         </div>
       </div>
 
