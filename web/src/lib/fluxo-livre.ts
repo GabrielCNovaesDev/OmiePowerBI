@@ -331,7 +331,7 @@ async function getFluxoLivreSemCache(ano: number, filtro?: DimFilter): Promise<F
 
 // sufixo de versão: muda quando o formato do resultado muda, para o cache não
 // servir a estrutura antiga depois do deploy
-export const getFluxoLivre = cacheDados("getFluxoLivre:v6", getFluxoLivreSemCache);
+export const getFluxoLivre = cacheDados("getFluxoLivre:v7", getFluxoLivreSemCache);
 
 // Detalhe de uma célula: os lançamentos que formam o valor, com as mesmas regras
 // do quadro (extrato realizado com rateio; títulos em aberto pela previsão, os
