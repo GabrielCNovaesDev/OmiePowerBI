@@ -120,6 +120,41 @@ const TABLES = {
     key: ["app_key", "ano", "mes", "codigo_categoria"],
     touch: ["updated_at"],
   },
+  produto: {
+    table: "dim.produto",
+    cols: ["app_key", "codigo_produto_omie", "codigo", "codigo_integracao", "descricao", "unidade", "ncm", "ean", "tipo_item", "codigo_familia", "descricao_familia", "valor_unitario", "inativo"],
+    key: ["app_key", "codigo_produto_omie"],
+    touch: ["updated_at"],
+  },
+  vendedor: {
+    table: "dim.vendedor",
+    cols: ["app_key", "codigo_vendedor_omie", "nome", "inativo"],
+    key: ["app_key", "codigo_vendedor_omie"],
+    touch: ["updated_at"],
+  },
+  nf: {
+    table: "fato.nf",
+    cols: [
+      "app_key", "id_nf", "id_pedido", "numero", "serie", "modelo", "tp_nf", "fin_nfe", "ambiente", "data_emissao", "data_saida",
+      "data_cancelamento", "denegada", "codigo_cliente_omie", "razao_destinatario", "cnpj_destinatario", "codigo_categoria", "chave_nfe",
+      "valor_nf", "valor_produtos", "valor_desconto", "valor_frete", "valor_outros", "valor_icms", "valor_icms_st", "valor_ipi",
+      "valor_pis", "valor_cofins", "omie_inclusao_data", "omie_alteracao_data",
+    ],
+    key: ["app_key", "id_nf"],
+    touch: ["synced_at"],
+  },
+  nfItem: {
+    table: "fato.nf_item",
+    cols: ["app_key", "id_nf", "seq", "codigo_produto_omie", "codigo_produto", "descricao", "ncm", "cfop", "unidade", "quantidade", "valor_unitario", "valor_produto", "valor_desconto", "valor_total", "cmc_unitario", "cmc_total"],
+    key: ["app_key", "id_nf", "seq"],
+    touch: [],
+  },
+  ordemProducao: {
+    table: "fato.ordem_producao",
+    cols: ["app_key", "codigo_op", "numero", "codigo_produto_omie", "quantidade", "etapa", "concluida", "data_previsao", "data_inicio", "data_conclusao", "data_inclusao"],
+    key: ["app_key", "codigo_op"],
+    touch: ["synced_at"],
+  },
 };
 
 function dedupeByKey(spec, rows) {

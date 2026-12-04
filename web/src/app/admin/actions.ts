@@ -84,14 +84,19 @@ export async function saveAplicativo(formData: FormData) {
 }
 
 // Telas ligadas/desligadas da empresa. Grava só os desligados, para que módulos
-// novos nasçam ligados em todas as empresas.
+// novos nasçam ligados em todas as empresas; as telas opcionais (optIn) gravam o
+// contrário, só as ligadas.
 export async function saveModulos(formData: FormData) {
   await requireAdmin();
   const id = str(formData, "id");
   if (!id) redirect("/admin/aplicativos");
   const ligados = new Set(formData.getAll("modulo").map(String));
-  const desativados = MODULOS.map((m) => m.id).filter((m) => !ligados.has(m));
-  await query(`UPDATE ops.aplicativo SET modulos_desativados=$2, updated_at=NOW() WHERE id=$1`, [id, desativados]);
+  const desativados = MODULOS.filter((m) => !m.optIn && !ligados.has(m.id)).map((m) => m.id);
+  const ativados = MODULOS.filter((m) => m.optIn && ligados.has(m.id)).map((m) => m.id);
+  await query(
+    `UPDATE ops.aplicativo SET modulos_desativados=$2, modulos_ativados=$3, updated_at=NOW() WHERE id=$1`,
+    [id, desativados, ativados]
+  );
   revalidatePath("/", "layout");
   redirect(`/admin/aplicativos/${id}?ok=Telas+atualizadas`);
 }

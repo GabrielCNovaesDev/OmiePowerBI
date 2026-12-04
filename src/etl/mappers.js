@@ -296,7 +296,8 @@ function mapExtratoMovimento(row, appKey, codigoCc) {
     bloqueado: flag(pick(row, "cBloqueado"), "N"),
     data_inclusao: parseOmieDate(pick(row, "cDataInclusao", "dDtInc")),
     hora_inclusao: str(pick(row, "cHoraInclusao", "cHrInc"), 8),
-    observacoes: str(pick(row, "cObs", "observacoes")),
+    // ListarExtrato devolve o texto do lançamento em cObservacoes.
+    observacoes: str(pick(row, "cObservacoes", "cObs", "observacoes")),
   };
 }
 
@@ -353,7 +354,129 @@ function mapResumo(json, appKey, dataRef) {
   };
 }
 
+// ── Vendas e produção ───────────────────────────────────────────────────────
+
+function idOrNull(v) {
+  const n = num(v, 0);
+  return n ? n : null;
+}
+
+function mapProduto(row, appKey) {
+  return {
+    app_key: appKey,
+    codigo_produto_omie: idOrNull(row.codigo_produto),
+    codigo: str(row.codigo, 60),
+    codigo_integracao: str(row.codigo_produto_integracao, 60),
+    descricao: str(row.descricao, 200),
+    unidade: str(row.unidade, 10),
+    ncm: str(row.ncm, 12),
+    ean: str(row.ean, 20),
+    tipo_item: str(row.tipoItem, 4),
+    codigo_familia: idOrNull(row.codigo_familia),
+    descricao_familia: str(row.descricao_familia, 80),
+    valor_unitario: num(row.valor_unitario),
+    inativo: flag(row.inativo, "N"),
+  };
+}
+
+function mapVendedor(row, appKey) {
+  return {
+    app_key: appKey,
+    codigo_vendedor_omie: idOrNull(row.codigo),
+    nome: str(row.nome, 100),
+    inativo: flag(row.inativo, "N"),
+  };
+}
+
+// ListarNF: cabeçalho em fato.nf e cada det[] em fato.nf_item (seq = posição).
+function mapNf(row, appKey) {
+  const ide = row.ide || {};
+  const compl = row.compl || {};
+  const dest = row.nfDestInt || {};
+  const info = row.info || {};
+  const tot = (row.total && row.total.ICMSTot) || {};
+  const idNf = idOrNull(compl.nIdNF);
+  const nf = {
+    app_key: appKey,
+    id_nf: idNf,
+    id_pedido: idOrNull(compl.nIdPedido),
+    numero: str(ide.nNF, 20),
+    serie: str(ide.serie, 5),
+    modelo: str(ide.mod, 4),
+    tp_nf: str(ide.tpNF, 1),
+    fin_nfe: str(ide.finNFe, 1),
+    ambiente: str(ide.tpAmb, 1),
+    data_emissao: parseOmieDate(ide.dEmi),
+    data_saida: parseOmieDate(ide.dSaiEnt),
+    data_cancelamento: parseOmieDate(ide.dCan),
+    denegada: flag(ide.cDeneg, "N"),
+    codigo_cliente_omie: idOrNull(dest.nCodCli),
+    razao_destinatario: str(dest.cRazao, 150),
+    cnpj_destinatario: str(dest.cnpj_cpf, 20),
+    codigo_categoria: str(compl.cCodCateg, 20),
+    chave_nfe: str(compl.cChaveNFe, 44),
+    valor_nf: num(tot.vNF),
+    valor_produtos: num(tot.vProd),
+    valor_desconto: num(tot.vDesc),
+    valor_frete: num(tot.vFrete),
+    valor_outros: num(tot.vOutro),
+    valor_icms: num(tot.vICMS),
+    valor_icms_st: num(tot.vST),
+    valor_ipi: num(tot.vIPI),
+    valor_pis: num(tot.vPIS),
+    valor_cofins: num(tot.vCOFINS),
+    omie_inclusao_data: parseOmieDate(info.dInc),
+    omie_alteracao_data: parseOmieDate(info.dAlt),
+  };
+  const itens = (Array.isArray(row.det) ? row.det : []).map((d, i) => {
+    const p = d.prod || {};
+    const ids = d.nfProdInt || {};
+    return {
+      app_key: appKey,
+      id_nf: idNf,
+      seq: i + 1,
+      codigo_produto_omie: idOrNull(ids.nCodProd),
+      codigo_produto: str(p.cProd, 60),
+      descricao: str(p.xProd, 250),
+      ncm: str(p.NCM, 12),
+      cfop: str(p.CFOP, 6),
+      unidade: str(p.uCom, 10),
+      quantidade: num(p.qCom),
+      valor_unitario: num(p.vUnCom),
+      valor_produto: num(p.vProd),
+      valor_desconto: num(p.vDesc),
+      valor_total: num(p.vTotItem, num(p.vProd)),
+      cmc_unitario: p.nCMCUnitario == null ? null : num(p.nCMCUnitario),
+      cmc_total: p.nCMCTotal == null ? null : num(p.nCMCTotal),
+    };
+  });
+  return { nf, itens };
+}
+
+function mapOrdemProducao(row, appKey) {
+  const id = row.identificacao || {};
+  const inf = row.infAdicionais || {};
+  const out = row.outrasInf || {};
+  return {
+    app_key: appKey,
+    codigo_op: idOrNull(id.nCodOP),
+    numero: str(id.cNumOP, 20),
+    codigo_produto_omie: idOrNull(id.nCodProduto),
+    quantidade: num(id.nQtde),
+    etapa: str(inf.cEtapa, 4),
+    concluida: flag(out.cConcluida, "N"),
+    data_previsao: parseOmieDate(id.dDtPrevisao),
+    data_inicio: parseOmieDate(inf.dDtInicio),
+    data_conclusao: parseOmieDate(inf.dDtConclusao) || parseOmieDate(out.dConclusao),
+    data_inclusao: parseOmieDate(out.dInclusao),
+  };
+}
+
 module.exports = {
+  mapProduto,
+  mapVendedor,
+  mapNf,
+  mapOrdemProducao,
   mapStatus,
   mapNatureza,
   mapEmpresa,

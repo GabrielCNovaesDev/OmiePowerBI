@@ -75,6 +75,8 @@ ALTER TYPE auth.papel ADD VALUE IF NOT EXISTS 'desenvolvedor';
 
 -- Telas desligadas por empresa (ids de web/src/lib/modulos.ts). Vazio = tudo ligado.
 ALTER TABLE ops.aplicativo ADD COLUMN IF NOT EXISTS modulos_desativados TEXT[] NOT NULL DEFAULT '{}';
+-- Telas opcionais (optIn em modulos.ts) ligadas na empresa. Fora desta lista ficam desligadas.
+ALTER TABLE ops.aplicativo ADD COLUMN IF NOT EXISTS modulos_ativados TEXT[] NOT NULL DEFAULT '{}';
 
 -- De/para das categorias Omie para o Fluxo de Caixa Livre, por empresa.
 -- classificacao: FLUXO DA OPERAÇÃO | FLUXO DA DÍVIDA | FLUXO DO INVESTIMENTO | FLUXO DA DISTRIBUIÇÃO

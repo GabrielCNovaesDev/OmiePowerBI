@@ -14,6 +14,7 @@ export type ModuloId =
   | "custos"
   | "despesas"
   | "nfs"
+  | "key_accounts"
   | "qa"
   | "validacao"
   | "check"
@@ -31,6 +32,9 @@ export type Modulo = {
   // Rota da tela; módulos sem rota são partes de outra tela.
   href?: string;
   descricao?: string;
+  // Tela feita para empresas específicas: fica desligada até ser ligada na empresa
+  // (ops.aplicativo.modulos_ativados).
+  optIn?: boolean;
 };
 
 export const MODULOS: Modulo[] = [
@@ -50,6 +54,14 @@ export const MODULOS: Modulo[] = [
   { id: "custos", label: "Custos", grupo: "Dashboards", href: "/custos" },
   { id: "despesas", label: "Despesas", grupo: "Dashboards", href: "/despesas" },
   { id: "nfs", label: "NFs", grupo: "Dashboards", href: "/nfs" },
+  {
+    id: "key_accounts",
+    label: "Detalhamento de Key Accounts",
+    grupo: "Dashboards",
+    href: "/key-accounts",
+    descricao: "Vendas por NF-e, produção e recebíveis das grandes redes (carrega NF-e e OPs)",
+    optIn: true,
+  },
   { id: "qa", label: "Q&A", grupo: "Dashboards", href: "/qa" },
   { id: "validacao", label: "Validação Omie", grupo: "Relatórios", href: "/validacao" },
   { id: "check", label: "Check Panel", grupo: "Relatórios", href: "/check" },
@@ -62,6 +74,15 @@ export const MODULOS: Modulo[] = [
 ];
 
 const IDS = new Set<string>(MODULOS.map((m) => m.id));
+
+export const MODULOS_OPT_IN: string[] = MODULOS.filter((m) => m.optIn).map((m) => m.id);
+
+// SQL dos módulos desligados de ops.aplicativo (alias "a"): os gravados como
+// desligados + os opcionais que a empresa não ligou. Parâmetro: MODULOS_OPT_IN.
+export function modulosDesligadosSql(alias: string, param: string): string {
+  return `ARRAY(SELECT DISTINCT x FROM unnest(${alias}.modulos_desativados || ARRAY(
+    SELECT unnest(${param}::text[]) EXCEPT SELECT unnest(${alias}.modulos_ativados))) AS x)`;
+}
 
 export const ROTA_DESENVOLVEDOR = "/sync";
 

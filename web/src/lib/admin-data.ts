@@ -1,4 +1,5 @@
 import { query, getPool } from "@/lib/db";
+import { MODULOS_OPT_IN, modulosDesligadosSql } from "@/lib/modulos";
 
 export type AplicativoRow = {
   id: string;
@@ -25,18 +26,19 @@ export type UsuarioRow = {
 export async function listAplicativos(): Promise<AplicativoRow[]> {
   return query<AplicativoRow>(
     `SELECT id::text, apelido, razao_social_cache, app_key, ativo, sync_habilitado,
-            ultima_sync_at::text, ultima_sync_status::text, modulos_desativados
-     FROM ops.aplicativo
-     ORDER BY apelido, id`
+            ultima_sync_at::text, ultima_sync_status::text, ${modulosDesligadosSql("a", "$1")} AS modulos_desativados
+     FROM ops.aplicativo a
+     ORDER BY apelido, id`,
+    [MODULOS_OPT_IN]
   );
 }
 
 export async function getAplicativo(id: string): Promise<AplicativoRow | null> {
   const rows = await query<AplicativoRow>(
     `SELECT id::text, apelido, razao_social_cache, app_key, ativo, sync_habilitado,
-            ultima_sync_at::text, ultima_sync_status::text, modulos_desativados
-     FROM ops.aplicativo WHERE id = $1`,
-    [id]
+            ultima_sync_at::text, ultima_sync_status::text, ${modulosDesligadosSql("a", "$2")} AS modulos_desativados
+     FROM ops.aplicativo a WHERE id = $1`,
+    [id, MODULOS_OPT_IN]
   );
   return rows[0] ?? null;
 }

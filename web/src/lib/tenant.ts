@@ -2,6 +2,7 @@ import { cache } from "react";
 import { query } from "./db";
 import type { Session } from "next-auth";
 import type { Papel } from "@/auth.config";
+import { MODULOS_OPT_IN, modulosDesligadosSql } from "./modulos";
 
 export type { Papel };
 
@@ -33,19 +34,22 @@ const loadFromAplicativo = cache(async function loadFromAplicativo(userId: strin
   try {
     if (isStaff(papel)) {
       return query<EmpresaOpt>(
-        `SELECT app_key, apelido, razao_social_cache AS razao_social, modulos_desativados
-         FROM ops.aplicativo
-         WHERE ativo = true
-         ORDER BY apelido, id`
+        `SELECT a.app_key, a.apelido, a.razao_social_cache AS razao_social,
+                ${modulosDesligadosSql("a", "$1")} AS modulos_desativados
+         FROM ops.aplicativo a
+         WHERE a.ativo = true
+         ORDER BY a.apelido, a.id`,
+        [MODULOS_OPT_IN]
       );
     }
     return query<EmpresaOpt>(
-      `SELECT a.app_key, a.apelido, a.razao_social_cache AS razao_social, a.modulos_desativados
+      `SELECT a.app_key, a.apelido, a.razao_social_cache AS razao_social,
+              ${modulosDesligadosSql("a", "$2")} AS modulos_desativados
        FROM ops.aplicativo a
        JOIN auth.usuario_aplicativo ua ON ua.aplicativo_id = a.id
        WHERE ua.usuario_id = $1 AND a.ativo = true
        ORDER BY a.apelido, a.id`,
-      [Number(userId)]
+      [Number(userId), MODULOS_OPT_IN]
     );
   } catch {
     return [];

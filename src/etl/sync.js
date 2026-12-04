@@ -139,6 +139,102 @@ const syncOrigens = () => syncCadastro("origens", "origem", m.mapOrigem, "codigo
 const syncParcelas = () => syncCadastro("parcelas", "parcela", m.mapParcela, "codigo_parcela");
 const syncClientes = () => syncCadastro("clientes", "cliente", m.mapCliente, "codigo_cliente_omie");
 
+// ── Vendas e produção ───────────────────────────────────────────────────────
+// Só nas empresas com o módulo "key_accounts" ligado (ops.aplicativo.modulos_ativados).
+const MODULO_VENDAS = "key_accounts";
+// Dias de folga na carga incremental de NF (pela data de alteração na Omie).
+const NF_FOLGA_DIAS = 5;
+
+const syncProdutos = () => syncCadastro("produtos", "produto", m.mapProduto, "codigo_produto_omie");
+const syncVendedores = () => syncCadastro("vendedores", "vendedor", m.mapVendedor, "codigo_vendedor_omie");
+
+function brDate(iso) {
+  const [y, mo, d] = iso.slice(0, 10).split("-");
+  return `${d}/${mo}/${y}`;
+}
+
+// Grava uma página de NFs; os itens de cada nota são substituídos por inteiro.
+async function persistNfsPage(records) {
+  const app = appKey();
+  const nfs = [];
+  const itens = [];
+  for (const row of records) {
+    const { nf, itens: its } = m.mapNf(row, app);
+    if (!nf.id_nf) continue;
+    nfs.push(nf);
+    itens.push(...its);
+  }
+  if (!nfs.length) return 0;
+  await withTransaction(async (client) => {
+    await bulkUpsert(client, "nf", nfs);
+    await client.query(`DELETE FROM fato.nf_item WHERE app_key=$1 AND id_nf = ANY($2::bigint[])`, [
+      app,
+      nfs.map((n) => n.id_nf),
+    ]);
+    await bulkUpsert(client, "nfItem", itens);
+  });
+  return nfs.length;
+}
+
+// Primeira carga: todas as notas. Depois, só as incluídas ou alteradas desde a
+// última alteração gravada (menos uma folga). SYNC_NF_FULL=1 força a carga total.
+function syncNfs() {
+  return logged("nfs", "incremental", async (spec) => {
+    const app = appKey();
+    const r = await query(`SELECT MAX(omie_alteracao_data)::text AS d FROM fato.nf WHERE app_key=$1`, [app]);
+    const ultima = r.rows[0] && r.rows[0].d;
+    const param = { apenas_importado_api: "N" };
+    if (ultima && process.env.SYNC_NF_FULL !== "1") {
+      const de = new Date(`${ultima}T12:00:00`);
+      de.setDate(de.getDate() - NF_FOLGA_DIAS);
+      Object.assign(param, {
+        filtrar_por_data_de: brDate(de.toISOString()),
+        filtrar_por_data_ate: todayBr(),
+        filtrar_apenas_alteracao: "S",
+      });
+    }
+    let total = 0;
+    let pages = 0;
+    await paginate(spec.url, spec.call, param, {
+      style: spec.style,
+      recordsKey: spec.recordsKey,
+      pageSize: 100,
+      onPage: async ({ page, totalPages, records, json }) => {
+        pages += 1;
+        if (page === 1 || page % 20 === 0) log(`nfs pagina ${page}/${totalPages}`);
+        await saveStaging(spec.url, spec.call, json, page);
+        total += await persistNfsPage(records);
+      },
+    });
+    return { total, paginas: pages };
+  });
+}
+
+function syncOrdensProducao() {
+  return logged("ordensProducao", "full", async (spec) => {
+    const { records, pages } = await fetchAll(spec);
+    const rows = records.map((row) => m.mapOrdemProducao(row, appKey())).filter((r) => r.codigo_op);
+    await withTransaction((client) => bulkUpsert(client, "ordemProducao", rows));
+    return { total: rows.length, paginas: pages };
+  });
+}
+
+async function appTemModulo(modulo) {
+  try {
+    const r = await query(`SELECT $2 = ANY(modulos_ativados) AS on FROM ops.aplicativo WHERE app_key=$1`, [appKey(), modulo]);
+    return Boolean(r.rows[0] && r.rows[0].on);
+  } catch {
+    return false;
+  }
+}
+
+const VENDAS_STEPS = [
+  ["produtos", syncProdutos],
+  ["vendedores", syncVendedores],
+  ["nfs", syncNfs],
+  ["ordensProducao", syncOrdensProducao],
+];
+
 function splitTitulos(records, app) {
   const titulos = [];
   const cats = [];
@@ -492,6 +588,7 @@ async function loadApp(appKeyArg, label) {
   const report = await withOmieCreds({ ...creds, label: tag }, async () => {
     log("inicio da carga");
     const r = await runSteps(APP_STEPS);
+    if (await appTemModulo(MODULO_VENDAS)) Object.assign(r, await runSteps(VENDAS_STEPS));
     try {
       await reconcile();
       r.reconciliacao = { ok: true };
@@ -562,5 +659,10 @@ module.exports = {
   syncExtrato,
   syncOrcamentos,
   syncResumo,
+  syncProdutos,
+  syncVendedores,
+  syncNfs,
+  syncOrdensProducao,
+  VENDAS_STEPS,
   reconcile,
 };

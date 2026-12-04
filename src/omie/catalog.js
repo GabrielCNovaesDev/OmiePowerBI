@@ -95,6 +95,32 @@ const CATALOG = {
     recordsKey: null,
     mvp: true,
   },
+  // ── Vendas e produção (só empresas com o módulo key_accounts) ──
+  produtos: {
+    url: "https://app.omie.com.br/api/v1/geral/produtos/",
+    call: "ListarProdutos",
+    style: "pagina",
+    recordsKey: "produto_servico_cadastro",
+    extraParam: { apenas_importado_api: "N", filtrar_apenas_omiepdv: "N" },
+  },
+  vendedores: {
+    url: "https://app.omie.com.br/api/v1/geral/vendedores/",
+    call: "ListarVendedores",
+    style: "pagina",
+    recordsKey: "cadastro",
+  },
+  nfs: {
+    url: "https://app.omie.com.br/api/v1/produtos/nfconsultar/",
+    call: "ListarNF",
+    style: "pagina",
+    recordsKey: "nfCadastro",
+  },
+  ordensProducao: {
+    url: "https://app.omie.com.br/api/v1/produtos/op/",
+    call: "ListarOrdemProducao",
+    style: "pagina",
+    recordsKey: "cadastros",
+  },
 };
 
 module.exports = { CATALOG };

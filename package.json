@@ -20,6 +20,7 @@
     "load:all": "node scripts/load-full.js all",
     "deploy:schema": "node db/deploy.js",
     "deploy:plataforma": "node db/deploy-plataforma.js",
+    "deploy:vendas": "node db/deploy-vendas.js",
     "migrate:aplicativo": "node scripts/migrate-aplicativo.js",
     "add:aplicativo": "node scripts/add-aplicativo.js",
     "seed:admin": "node scripts/seed-admin.js",
