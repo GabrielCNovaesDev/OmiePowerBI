@@ -4,6 +4,9 @@ export type DimFilter = {
   categoria?: string;
   contas?: string[];
   contasTodas?: boolean;
+  // Com contasTodas: tira as contas não "Consideradas" das empresas marcadas com
+  // ops.aplicativo.fcl_so_consideradas (lançamentos sem conta continuam).
+  contasFcl?: boolean;
   tipoConta?: string;
   departamento?: string;
 };
@@ -104,6 +107,17 @@ export function dimSql(
         WHERE COALESCE(cc_vis.visivel_resumo, 'S') = 'S'
           AND COALESCE(cc_vis.visivel_fluxo_caixa, 'S') = 'S'
           ${appMatch}
+      )`
+    );
+  }
+  if (cols.conta && !filter.contas?.length && filter.contasTodas && filter.contasFcl) {
+    const appMatch = cols.appKey ? ` AND cc_fcl.app_key = ${cols.appKey}` : "";
+    parts.push(
+      `NOT EXISTS (
+        SELECT 1 FROM dim.conta_corrente cc_fcl
+        JOIN ops.aplicativo ap_fcl ON ap_fcl.app_key = cc_fcl.app_key AND ap_fcl.fcl_so_consideradas
+        WHERE cc_fcl.codigo_cc_omie = ${cols.conta}${appMatch}
+          AND (COALESCE(cc_fcl.visivel_resumo, 'S') <> 'S' OR COALESCE(cc_fcl.visivel_fluxo_caixa, 'S') <> 'S')
       )`
     );
   }

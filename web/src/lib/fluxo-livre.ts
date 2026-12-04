@@ -70,9 +70,12 @@ const BLOCOS: Array<{ id: Bloco; rotulo: string }> = [
 
 // O FCL usa todas as contas (cartões, PF, aplicações...), não só as "Consideradas"
 // do Omie: assim cada transferência entra e sai e o bloco zera, e o que foi pago
-// no cartão aparece pela categoria. Contas escolhidas no filtro continuam valendo.
+// no cartão aparece pela categoria. Exceção: empresas com fcl_so_consideradas
+// (ex.: contas de baixa que não são caixa) ficam só com as "Consideradas".
+// Contas escolhidas no filtro (ou "todas" pedido no filtro) continuam valendo.
 function filtroFcl(filter: DimFilter | undefined): DimFilter {
-  return filter?.contas?.length ? filter : { ...filter, contasTodas: true };
+  if (filter?.contas?.length || filter?.contasTodas) return filter ?? {};
+  return { ...filter, contasTodas: true, contasFcl: true };
 }
 
 async function getFluxoLivreSemCache(ano: number, filtro?: DimFilter): Promise<FluxoLivre> {
@@ -331,7 +334,7 @@ async function getFluxoLivreSemCache(ano: number, filtro?: DimFilter): Promise<F
 
 // sufixo de versão: muda quando o formato do resultado muda, para o cache não
 // servir a estrutura antiga depois do deploy
-export const getFluxoLivre = cacheDados("getFluxoLivre:v7", getFluxoLivreSemCache);
+export const getFluxoLivre = cacheDados("getFluxoLivre:v8", getFluxoLivreSemCache);
 
 // Detalhe de uma célula: os lançamentos que formam o valor, com as mesmas regras
 // do quadro (extrato realizado com rateio; títulos em aberto pela previsão, os

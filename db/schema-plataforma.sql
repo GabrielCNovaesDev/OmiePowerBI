@@ -77,6 +77,9 @@ ALTER TYPE auth.papel ADD VALUE IF NOT EXISTS 'desenvolvedor';
 ALTER TABLE ops.aplicativo ADD COLUMN IF NOT EXISTS modulos_desativados TEXT[] NOT NULL DEFAULT '{}';
 -- Telas opcionais (optIn em modulos.ts) ligadas na empresa. Fora desta lista ficam desligadas.
 ALTER TABLE ops.aplicativo ADD COLUMN IF NOT EXISTS modulos_ativados TEXT[] NOT NULL DEFAULT '{}';
+-- FCL só com as contas "Consideradas" do Omie (as demais, como contas de baixa,
+-- ficam fora). Desligado = todas as contas (cartões, PF, aplicações...).
+ALTER TABLE ops.aplicativo ADD COLUMN IF NOT EXISTS fcl_so_consideradas BOOLEAN NOT NULL DEFAULT false;
 
 -- De/para das categorias Omie para o Fluxo de Caixa Livre, por empresa.
 -- classificacao: FLUXO DA OPERAÇÃO | FLUXO DA DÍVIDA | FLUXO DO INVESTIMENTO | FLUXO DA DISTRIBUIÇÃO
