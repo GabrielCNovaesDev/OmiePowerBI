@@ -22,10 +22,10 @@ const BANCOS: Record<string, Marca> = {
 // vêm cadastradas com nomes como "HIPER SUL" ou "GB ATALAIA".
 const CLIENTES: Array<Marca & { raizes: string[] }> = [
   { nome: "GBarbosa", sigla: "GB", cor: "#E30613", logo: "/logos/clientes/gbarbosa.png", raizes: ["39346861", "09182947"] },
-  { nome: "Assaí", sigla: "AS", cor: "#0D4C92", raizes: ["06057223"] },
+  { nome: "Assaí", sigla: "AS", cor: "#0D4C92", logo: "/logos/clientes/assai.png", raizes: ["06057223"] },
   { nome: "Atakarejo", sigla: "AT", cor: "#1F2A6B", logo: "/logos/clientes/atakarejo.jpg", raizes: ["73849952"] },
   { nome: "Mateus", sigla: "M", cor: "#E30613", logo: "/logos/clientes/mateus.png", raizes: ["03995515"] },
-  { nome: "Supermercado Bombom", sigla: "BB", cor: "#64748B", raizes: ["04136442"] },
+  { nome: "Supermercado Bombom", sigla: "BB", cor: "#64748B", logo: "/logos/clientes/bombom.png", raizes: ["04136442"] },
   { nome: "Ki Barato", sigla: "KB", cor: "#64748B", raizes: ["32860231"] },
 ];
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { EChartsOption } from "echarts";
 import echarts from "@/lib/echarts";
@@ -283,4 +284,151 @@ export function Linhas({
     })),
   };
   return <Chart option={option} height={height} />;
+}
+
+// Mapa de Sergipe por município (malha do IBGE em /geo/sergipe.json), com faixas de
+// faturamento e os números de cada cidade ao passar o mouse.
+const chaveCidade = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toUpperCase()
+    .replace(/\s*\([A-Z]{2}\)\s*$/, "")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+
+let malhaSergipe: Promise<boolean> | null = null;
+function carregarMalha() {
+  malhaSergipe ??= fetch("/geo/sergipe.json")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((geo) => {
+      echarts.registerMap("sergipe", geo);
+      return true;
+    })
+    .catch(() => {
+      malhaSergipe = null;
+      return false;
+    });
+  return malhaSergipe;
+}
+
+const FAIXAS_MAPA = ["#cff4f8", "#8fe3ec", "#3fcadb", "#0e9fb3", "#0e6f80"];
+
+export function MapaSergipe({
+  dados,
+  height = 520,
+}: {
+  dados: Array<{ cidade: string; uf: string | null; valor: number; clientes: number }>;
+  height?: number;
+}) {
+  const [pronto, setPronto] = useState<boolean | null>(null);
+  // Botões de zoom: mudar o zoom (ou a chave) redesenha o mapa a partir dele.
+  const [zoom, setZoom] = useState(1);
+  const [versao, setVersao] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    void carregarMalha().then((ok) => vivo && setPronto(ok));
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  const se = dados.filter((d) => (d.uf ?? "SE") === "SE" && d.valor > 0);
+  if (pronto === false) return <p className="py-14 text-center text-sm text-mist">Não foi possível carregar o mapa.</p>;
+  if (!pronto) return <div className="animate-pulse rounded-md bg-line/60" style={{ height }} />;
+  if (!se.length) return <Chart option={null} />;
+
+  const total = se.reduce((s, d) => s + d.valor, 0);
+  const ordem = [...se].sort((a, b) => b.valor - a.valor);
+  const porChave = new Map(ordem.map((d, i) => [chaveCidade(d.cidade), { ...d, pos: i + 1 }]));
+  const geo = echarts.getMap("sergipe") as unknown as { geoJSON?: { features: Array<{ properties: { name: string } }> } } | undefined;
+  const nomes = geo?.geoJSON?.features.map((f) => f.properties.name) ?? [];
+
+  // Faixas por quantil: poucas cidades concentram a venda, uma escala linear deixaria o resto sem cor.
+  const valores = ordem.map((d) => d.valor).reverse();
+  const corte = (q: number) => valores[Math.min(valores.length - 1, Math.floor(q * valores.length))] ?? 0;
+  const limites = [...new Set([0, corte(0.2), corte(0.4), corte(0.6), corte(0.8)])].sort((a, b) => a - b);
+  const pieces = limites.map((min, i) => ({
+    min,
+    max: limites[i + 1],
+    label: limites[i + 1] != null ? `${compactMoney(min)} a ${compactMoney(limites[i + 1]!)}` : `acima de ${compactMoney(min)}`,
+    color: FAIXAS_MAPA[Math.min(FAIXAS_MAPA.length - 1, i + (FAIXAS_MAPA.length - limites.length))]!,
+  }));
+
+  const option: EChartsOption = {
+    tooltip: {
+      trigger: "item",
+      formatter: (p: unknown) => {
+        const x = p as { name: string };
+        const d = porChave.get(chaveCidade(x.name));
+        if (!d) return `<b>${x.name}</b><br/><span style="color:${MIST}">Sem vendas no período</span>`;
+        return [
+          `<b>${x.name}</b> <span style="color:${MIST}">· ${d.pos}º lugar</span>`,
+          `Faturamento: <b>${money(d.valor)}</b>`,
+          `Participação em SE: <b>${fmt(total ? d.valor / total : 0, "pct")}</b>`,
+          `Clientes: <b>${d.clientes.toLocaleString("pt-BR")}</b>`,
+        ].join("<br/>");
+      },
+    },
+    visualMap: {
+      type: "piecewise",
+      pieces,
+      left: 0,
+      bottom: 0,
+      itemWidth: 14,
+      itemHeight: 10,
+      textStyle: { color: MIST, fontSize: 11 },
+      outOfRange: { color: "#eef2f6" },
+    },
+    series: [
+      {
+        type: "map",
+        map: "sergipe",
+        // Zoom com a roda do mouse ou pelos botões; arrastar move o mapa.
+        roam: true,
+        zoom,
+        scaleLimit: { min: 1, max: 10 },
+        layoutCenter: ["55%", "50%"],
+        layoutSize: "118%",
+        label: { show: false },
+        itemStyle: { areaColor: "#eef2f6", borderColor: "#ffffff", borderWidth: 0.8 },
+        emphasis: {
+          label: { show: true, color: INK, fontSize: 11, fontWeight: 600 },
+          itemStyle: { areaColor: "#fbbf24", shadowBlur: 8, shadowColor: "rgba(0,0,0,0.25)" },
+        },
+        select: { disabled: true },
+        data: nomes.map((n) => {
+          const d = porChave.get(chaveCidade(n));
+          return d ? { name: n, value: d.valor } : { name: n, value: NaN };
+        }),
+        animationDurationUpdate: 600,
+      },
+    ],
+  };
+  const botao = "grid h-7 w-7 place-items-center rounded-md border border-line bg-card text-sm text-ink shadow-sm hover:border-cyan";
+  return (
+    <div className="relative">
+      <div className="absolute right-1 top-1 z-10 flex flex-col gap-1" role="group" aria-label="Zoom do mapa">
+        <button type="button" className={botao} aria-label="Aproximar" onClick={() => setZoom((z) => Math.min(10, z * 1.6))}>
+          +
+        </button>
+        <button type="button" className={botao} aria-label="Afastar" onClick={() => setZoom((z) => Math.max(1, z / 1.6))}>
+          −
+        </button>
+        <button
+          type="button"
+          className={`${botao} text-[10px]`}
+          aria-label="Ver o estado inteiro"
+          title="Ver o estado inteiro"
+          onClick={() => {
+            setZoom(1);
+            setVersao((v) => v + 1);
+          }}
+        >
+          ⤢
+        </button>
+      </div>
+      <Chart key={versao} option={option} height={height} />
+    </div>
+  );
 }

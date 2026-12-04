@@ -26,14 +26,14 @@ export type Rede = {
 export const REDES: Rede[] = [
   { id: "gbarbosa", nome: "GBarbosa (Cencosud)", sigla: "GB", cor: "#E30613", logo: "/logos/clientes/gbarbosa.png", raizes: ["39346861", "09182947"], nomeRe: "GBARBOSA|CENCOSUD", contrato: true },
   { id: "atakarejo", nome: "Atakarejo", sigla: "AT", cor: "#1F2A6B", logo: "/logos/clientes/atakarejo.jpg", raizes: ["73849952"], nomeRe: "ATAKAREJO", contrato: true },
-  { id: "assai", nome: "Assaí (Sendas)", sigla: "AS", cor: "#0D4C92", raizes: ["06057223"], nomeRe: "SENDAS|ASSAI", contrato: true },
+  { id: "assai", nome: "Assaí (Sendas)", sigla: "AS", cor: "#0D4C92", logo: "/logos/clientes/assai.png", raizes: ["06057223"], nomeRe: "SENDAS|ASSAI", contrato: true },
   { id: "mateus", nome: "Mateus", sigla: "M", cor: "#E30613", logo: "/logos/clientes/mateus.png", raizes: ["03995515"], nomeRe: "MATEUS SUPERMERCADOS", contrato: true },
-  { id: "bombom", nome: "Supermercado Bombom", sigla: "BB", cor: "#7C3AED", raizes: ["04136442"], nomeRe: "BOMBOM" },
+  { id: "bombom", nome: "Supermercado Bombom", sigla: "BB", cor: "#7C3AED", logo: "/logos/clientes/bombom.png", raizes: ["04136442"], nomeRe: "BOMBOM" },
   { id: "kibarato", nome: "Ki Barato", sigla: "KB", cor: "#F59E0B", raizes: ["32860231"], nomeRe: "KI BARATO", contrato: true },
-  { id: "ekal", nome: "Ekal Distribuidora", sigla: "EK", cor: "#0EA5A4", raizes: ["28870097"], nomeRe: "EKAL DISTRIBUIDORA" },
-  { id: "megga", nome: "Megga Distribuidora", sigla: "MG", cor: "#2563EB", raizes: ["07488144"], nomeRe: "MEGGA DISTRIBUIDORA" },
-  { id: "jpeixoto", nome: "J. Peixoto", sigla: "JP", cor: "#16A34A", raizes: ["35695317"], nomeRe: "J\\.? ?PEIXOTO" },
-  { id: "petrox", nome: "Petrox", sigla: "PX", cor: "#DC2626", raizes: ["05297480"], nomeRe: "PETROX" },
+  { id: "ekal", nome: "Ekal Distribuidora", sigla: "EK", cor: "#0EA5A4", logo: "/logos/clientes/ekal.png", raizes: ["28870097"], nomeRe: "EKAL DISTRIBUIDORA" },
+  { id: "megga", nome: "Megga Distribuidora", sigla: "MG", cor: "#2563EB", logo: "/logos/clientes/megga.png", raizes: ["07488144"], nomeRe: "MEGGA DISTRIBUIDORA" },
+  { id: "jpeixoto", nome: "J. Peixoto", sigla: "JP", cor: "#16A34A", logo: "/logos/clientes/jpeixoto.png", raizes: ["35695317"], nomeRe: "J\\.? ?PEIXOTO" },
+  { id: "petrox", nome: "Petrox", sigla: "PX", cor: "#DC2626", logo: "/logos/clientes/petrox.png", raizes: ["05297480"], nomeRe: "PETROX" },
 ];
 
 export const OUTROS = { id: "outros", nome: "Demais clientes", sigla: "+", cor: "#94A3B8", raizes: [] } satisfies Rede;
@@ -112,19 +112,33 @@ const VENDA_ITENS = `
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
 
-export type Filtro = { appKeys: string[]; grupo?: string; rede?: string };
+// redes/grupos: seleção múltipla (vazio = todos).
+export type Filtro = { appKeys: string[]; grupos?: string[]; redes?: string[] };
+
+// Lista da URL ("assai,mateus") → ids válidos, ordenados (a ordem não muda o cache).
+export function lerLista(raw: string | undefined, validos: string[]): string[] {
+  const ok = new Set(validos);
+  return [...new Set((raw ?? "").split(",").map((x) => x.trim()).filter((x) => ok.has(x)))].sort();
+}
+
+// Liga/desliga um id na lista e devolve o valor do parâmetro (undefined = sem filtro).
+export function alternar(lista: string[] | undefined, id: string): string | undefined {
+  const atual = lista ?? [];
+  const nova = atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id];
+  return nova.length ? [...nova].sort().join(",") : undefined;
+}
 
 // Subconsulta de vendas com os filtros de grupo/rede; devolve SQL e parâmetros ($1 = empresas).
 function vendas(f: Filtro): { sql: string; params: unknown[] } {
   const params: unknown[] = [f.appKeys];
   const where: string[] = [];
-  if (f.grupo) {
-    params.push(f.grupo);
-    where.push(`grupo = $${params.length}`);
+  if (f.grupos?.length) {
+    params.push(f.grupos);
+    where.push(`grupo = ANY($${params.length}::text[])`);
   }
-  if (f.rede) {
-    params.push(f.rede);
-    where.push(`rede = $${params.length}`);
+  if (f.redes?.length) {
+    params.push(f.redes);
+    where.push(`rede = ANY($${params.length}::text[])`);
   }
   return { sql: `(SELECT * FROM (${VENDA_ITENS}) x${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`, params };
 }
@@ -221,16 +235,18 @@ export const getVendasPorRede = cacheDados("ka-vendas-rede", (f: Filtro, j: Jane
 
 export type LinhaMunicipio = { cidade: string; uf: string | null; valor: number; clientes: number };
 
-export const getVendasPorMunicipio = cacheDados("ka-vendas-municipio", async (f: Filtro, j: Janela): Promise<LinhaMunicipio[]> => {
+export const getVendasPorMunicipio = cacheDados("ka-vendas-municipio-v2", async (f: Filtro, j: Janela): Promise<LinhaMunicipio[]> => {
   const v = vendas(f);
   const p = v.params.length;
   const rows = await query<Row>(
-    `SELECT COALESCE(NULLIF(upper(c.cidade), ''), 'NÃO INFORMADO') AS cidade, MAX(c.estado) AS uf,
+    // Omie grava "LAGARTO (SE)": tira o "(UF)" do fim, a UF vem da coluna estado.
+    `SELECT COALESCE(NULLIF(trim(regexp_replace(upper(c.cidade), '[(][A-Z]{2}[)][[:space:]]*$', '')), ''), 'NÃO INFORMADO') AS cidade,
+            upper(c.estado) AS uf,
             SUM(s.v) AS valor, COUNT(DISTINCT s.cli) AS clientes
      FROM ${v.sql} s
      LEFT JOIN dim.cliente c ON c.app_key = s.app_key AND c.codigo_cliente_omie = s.cli
      WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date
-     GROUP BY 1 ORDER BY 3 DESC LIMIT 15`,
+     GROUP BY 1, 2 ORDER BY 3 DESC`,
     [...v.params, j.de, j.ate]
   );
   return rows.map((r) => ({ cidade: r.cidade, uf: r.uf, valor: Number(r.valor), clientes: Number(r.clientes) }));

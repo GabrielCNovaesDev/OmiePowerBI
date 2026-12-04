@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowDownRight, ArrowUpRight, Factory, MapPin, Store, Ta
 import { Card, DataTable } from "@/components/ui";
 import { MarcaSelo } from "@/components/marca";
 import { HBarChart } from "@/components/charts";
-import { Anual, BarrasLinha, Linhas, MesesPorAno, Rosca } from "@/components/key-accounts/ka-charts";
+import { Anual, BarrasLinha, Linhas, MapaSergipe, MesesPorAno, Rosca } from "@/components/key-accounts/ka-charts";
 import { fmt } from "@/lib/ka-format";
 import { BarraProgresso, ContaAte } from "@/components/key-accounts/ka-ui";
 import { cn, formatDate, money } from "@/lib/format";
@@ -22,6 +22,7 @@ import {
   grupoPorId,
   redePorId,
   type Filtro,
+  alternar,
   type Janela,
   type LinhaMes,
 } from "@/lib/key-accounts";
@@ -164,8 +165,6 @@ export async function AbaVendas({
     };
   });
 
-  const prodTotal = producao.meses.reduce((s, m) => s + m.produzido, 0);
-  const vendProd = producao.meses.reduce((s, m) => s + m.vendido, 0);
   const href = (patch: Record<string, string | undefined>) => hrefWith(raw, "/key-accounts", patch);
 
   return (
@@ -236,7 +235,7 @@ export async function AbaVendas({
             return (
               <Link
                 key={r.id}
-                href={href({ rede: filtro.rede === r.id ? undefined : r.id })}
+                href={href({ rede: alternar(filtro.redes, r.id) })}
                 className="ka-rise group rounded-md border border-line bg-paper/60 p-3 transition-all hover:-translate-y-0.5 hover:border-cyan hover:bg-card hover:shadow-md"
                 style={{ animationDelay: `${i * 60}ms` }}
               >
@@ -262,7 +261,7 @@ export async function AbaVendas({
           })}
           {outros ? (
             <Link
-              href={href({ rede: filtro.rede === "outros" ? undefined : "outros" })}
+              href={href({ rede: alternar(filtro.redes, "outros") })}
               className="ka-rise rounded-md border border-dashed border-line p-3 transition-colors hover:border-cyan"
               style={{ animationDelay: `${redesKa.length * 60}ms` }}
             >
@@ -332,7 +331,7 @@ export async function AbaVendas({
               .map((g) => {
                 const gr = grupoPorId(g.id);
                 return [
-                  <Link key={g.id} href={href({ grupo: filtro.grupo === g.id ? undefined : g.id })} className="inline-flex items-center gap-2 hover:underline">
+                  <Link key={g.id} href={href({ grupo: alternar(filtro.grupos, g.id) })} className="inline-flex items-center gap-2 hover:underline">
                     <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: gr.cor }} />
                     {gr.nome}
                   </Link>,
@@ -364,17 +363,37 @@ export async function AbaVendas({
           <Titulo extra="NF-e de venda emitidas">Notas por mês</Titulo>
           <MesesPorAno anos={porAno(meses, (m) => m.notas, ultimoAno)} formato="num" />
         </Card>
-        <Card>
+        <Card className="xl:col-span-2">
           <Titulo extra="Unidades (pacotes, kg e sacos somados)">Quantidade vendida por mês</Titulo>
           <MesesPorAno anos={porAno(meses, (m) => m.qtd, ultimoAno)} formato="num" />
         </Card>
-        <Card>
-          <Titulo icon={MapPin} extra={janela.rotulo}>
-            Vendas por município
-          </Titulo>
-          <HBarChart data={municipios.map((m) => ({ name: m.cidade, value: m.valor }))} color="#00c2d4" />
-        </Card>
       </section>
+
+      {/* Municípios: mapa de Sergipe + ranking (inclui cidades de fora do estado) */}
+      <Card>
+        <Titulo icon={MapPin} extra={`${janela.rotulo} · passe o mouse sobre o mapa`}>
+          Vendas por município
+        </Titulo>
+        <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
+          <MapaSergipe dados={municipios} />
+          <div>
+            <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-mist">Maiores cidades</p>
+            <HBarChart
+              data={municipios.map((m) => ({ name: m.uf && m.uf !== "SE" ? `${m.cidade} (${m.uf})` : m.cidade, value: m.valor }))}
+              color="#00c2d4"
+            />
+            {(() => {
+              const fora = municipios.filter((m) => m.uf && m.uf !== "SE").reduce((s, m) => s + m.valor, 0);
+              const tot = municipios.reduce((s, m) => s + m.valor, 0);
+              return fora > 0 ? (
+                <p className="mt-1 text-xs text-mist">
+                  Fora de Sergipe: {money(fora)} ({fmt(tot ? fora / tot : 0, "pct")} do faturamento).
+                </p>
+              ) : null;
+            })()}
+          </div>
+        </div>
+      </Card>
 
       {/* Produção */}
       <Card>
@@ -398,11 +417,6 @@ export async function AbaVendas({
                 }}
                 formatoBarras="num"
               />
-              <p className="mt-1 text-xs text-mist">
-                No período: {fmt(prodTotal, "num")} produzidas, {fmt(vendProd, "num")} vendidas
-                {vendProd ? ` · sobra de ${fmt((prodTotal - vendProd) / vendProd, "pct")}` : ""}. Sobra = (produzido − vendido) ÷ vendido,
-                como na planilha.
-              </p>
             </div>
             <DataTable
               headers={["Produto", "Produzido", "Vendido", "Sobra"]}
@@ -429,7 +443,7 @@ export async function AbaVendas({
       <Card>
         <Titulo extra="Custo = custo médio (CMC) gravado pelo Omie em cada item da nota">Preço, custo e margem por mês</Titulo>
         <DataTable
-          headers={["Mês", "Faturamento", "Unidades", "Preço de venda", "Preço de custo", "Markup", "Margem bruta", "Itens com custo"]}
+          headers={["Mês", "Faturamento", "Unidades", "Preço de venda", "Markup", "Margem bruta", "Itens com custo"]}
           rows={tabelaPreco.map((t) => {
             const markup = t.custoUnit && t.precoComCusto ? t.precoComCusto / t.custoUnit : null;
             const margem = t.custoUnit && t.precoComCusto ? 1 - t.custoUnit / t.precoComCusto : null;
@@ -439,7 +453,6 @@ export async function AbaVendas({
               money(t.valor),
               fmt(t.q, "num"),
               fmt(t.preco, "preco"),
-              t.custoUnit == null ? <span className="text-mist">sem custo</span> : fmt(t.custoUnit, "preco"),
               markup == null ? "—" : `${markup.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}x`,
               margem == null ? (
                 "—"
@@ -455,13 +468,6 @@ export async function AbaVendas({
             ];
           })}
         />
-        {tabelaPreco.some((t) => t.custoUnit != null && t.precoComCusto != null && t.custoUnit > t.precoComCusto) ? (
-          <p className="mt-2 flex items-start gap-2 text-xs text-mist">
-            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
-            Há meses com custo acima do preço de venda: o custo médio de alguns produtos no estoque do Omie parece incorreto (por
-            exemplo, custo de matéria-prima por saco lançado no pão). Vale revisar a ficha de custo desses produtos no Omie.
-          </p>
-        ) : null}
         {tabelaPreco.every((t) => t.custoUnit == null) ? (
           <p className="mt-2 text-xs text-mist">O Omie só passou a gravar o custo nas notas a partir de set/2026.</p>
         ) : null}

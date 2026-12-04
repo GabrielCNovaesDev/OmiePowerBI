@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BarChart3, HandCoins } from "lucide-react";
+import { BarChart3, Check, HandCoins, X } from "lucide-react";
 import { PageHeader } from "@/components/shell";
 import { Standby } from "@/components/ui";
 import { MarcaSelo } from "@/components/marca";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/format";
 import { hrefWith, oneParam } from "@/lib/params-shared";
 import { readParams } from "@/lib/params";
 import { todayISO } from "@/lib/period";
-import { GRUPOS, REDES, getCoberturaNf, resolverJanela } from "@/lib/key-accounts";
+import { GRUPOS, REDES, alternar, getCoberturaNf, lerLista, resolverJanela } from "@/lib/key-accounts";
 import { AbaVendas } from "./vendas";
 import { AbaRecebiveis } from "./recebiveis";
 
@@ -20,8 +20,9 @@ export default async function KeyAccountsPage({
   const appKeys = filter.appKeys ?? [];
   const aba = oneParam(raw, "aba") === "recebiveis" ? "recebiveis" : "vendas";
   const janela = resolverJanela(oneParam(raw, "ano"));
-  const grupo = GRUPOS.some((g) => g.id === oneParam(raw, "grupo")) ? oneParam(raw, "grupo") : undefined;
-  const rede = REDES.some((r) => r.id === oneParam(raw, "rede")) || oneParam(raw, "rede") === "outros" ? oneParam(raw, "rede") : undefined;
+  // Seleção múltipla: ?rede=assai,mateus&grupo=integral,tradicional
+  const grupos = lerLista(oneParam(raw, "grupo"), GRUPOS.map((g) => g.id));
+  const redes = lerLista(oneParam(raw, "rede"), [...REDES.map((r) => r.id), "outros"]);
   const cobertura = await getCoberturaNf(appKeys);
 
   const anoAtual = Number(todayISO().slice(0, 4));
@@ -84,23 +85,34 @@ export default async function KeyAccountsPage({
         <div className="space-y-2">
           <Chips
             rotulo="Rede"
+            limpar={redes.length ? href({ rede: undefined }) : undefined}
             itens={[
               ...REDES.map((r) => ({ id: r.id, label: r.nome, selo: <MarcaSelo marca={r} size={16} /> })),
               { id: "outros", label: "Demais clientes", selo: null },
             ]}
-            ativo={rede}
-            href={(id) => href({ rede: id === rede ? undefined : id })}
+            ativos={redes}
+            href={(id) => href({ rede: alternar(redes, id) })}
           />
           <Chips
             rotulo="Produto"
+            limpar={grupos.length ? href({ grupo: undefined }) : undefined}
             itens={GRUPOS.map((g) => ({
               id: g.id,
               label: g.nome,
               selo: <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: g.cor }} />,
             }))}
-            ativo={grupo}
-            href={(id) => href({ grupo: id === grupo ? undefined : id })}
+            ativos={grupos}
+            href={(id) => href({ grupo: alternar(grupos, id) })}
           />
+          {redes.length || grupos.length ? (
+            <Link
+              href={href({ rede: undefined, grupo: undefined })}
+              className="ml-[4.75rem] inline-flex items-center gap-1 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-mist transition-colors hover:border-loss hover:text-loss"
+            >
+              <X size={12} aria-hidden="true" />
+              Limpar filtros ({redes.length + grupos.length})
+            </Link>
+          ) : null}
         </div>
       ) : null}
 
@@ -110,7 +122,7 @@ export default async function KeyAccountsPage({
           reason="Esta tela usa as NF-e, os produtos e as ordens de produção do Omie. A carga desses dados roda junto com a carga diária, nas empresas com a tela ligada."
         />
       ) : aba === "vendas" ? (
-        <AbaVendas filtro={{ appKeys, grupo, rede }} janela={janela} raw={raw} cobertura={cobertura} />
+        <AbaVendas filtro={{ appKeys, grupos, redes }} janela={janela} raw={raw} cobertura={cobertura} />
       ) : (
         <AbaRecebiveis appKeys={appKeys} janela={janela} />
       )}
@@ -118,38 +130,52 @@ export default async function KeyAccountsPage({
   );
 }
 
+// Tags de seleção múltipla: cada clique liga/desliga a tag; "×" limpa a linha.
 function Chips({
   rotulo,
   itens,
-  ativo,
+  ativos,
   href,
+  limpar,
 }: {
   rotulo: string;
   itens: Array<{ id: string; label: string; selo: React.ReactNode }>;
-  ativo?: string;
+  ativos: string[];
   href: (id: string) => string;
+  limpar?: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label={rotulo}>
       <span className="mr-1 w-16 text-[11px] uppercase tracking-[0.14em] text-mist">{rotulo}</span>
-      {itens.map((i) => (
-        <Link
-          key={i.id}
-          href={href(i.id)}
-          aria-pressed={ativo === i.id}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-all",
-            ativo === i.id
-              ? "border-ink bg-ink text-white shadow-sm"
-              : ativo
-                ? "border-line bg-card text-mist opacity-60 hover:opacity-100"
-                : "border-line bg-card text-ink hover:-translate-y-px hover:border-cyan hover:shadow-sm"
-          )}
-        >
-          {i.selo}
-          {i.label}
+      {itens.map((i) => {
+        const on = ativos.includes(i.id);
+        return (
+          <Link
+            key={i.id}
+            href={href(i.id)}
+            scroll={false}
+            aria-pressed={on}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-all",
+              on
+                ? "border-ink bg-ink text-white shadow-sm"
+                : ativos.length
+                  ? "border-line bg-card text-mist hover:border-cyan hover:text-ink"
+                  : "border-line bg-card text-ink hover:-translate-y-px hover:border-cyan hover:shadow-sm"
+            )}
+          >
+            {on ? <Check size={12} aria-hidden="true" /> : null}
+            {i.selo}
+            {i.label}
+          </Link>
+        );
+      })}
+      {limpar ? (
+        <Link href={limpar} scroll={false} className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-mist hover:text-loss">
+          <X size={11} aria-hidden="true" />
+          limpar
         </Link>
-      ))}
+      ) : null}
     </div>
   );
 }
