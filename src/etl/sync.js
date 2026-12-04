@@ -140,8 +140,9 @@ const syncParcelas = () => syncCadastro("parcelas", "parcela", m.mapParcela, "co
 const syncClientes = () => syncCadastro("clientes", "cliente", m.mapCliente, "codigo_cliente_omie");
 
 // ── Vendas e produção ───────────────────────────────────────────────────────
-// Só nas empresas com o módulo "key_accounts" ligado (ops.aplicativo.modulos_ativados).
-const MODULO_VENDAS = "key_accounts";
+// Só nas empresas com a tela "Análise das Vendas" ou "Key Accounts" ligada
+// (ops.aplicativo.modulos_ativados).
+const MODULOS_VENDAS = ["analise_vendas", "key_accounts"];
 // Dias de folga na carga incremental de NF (pela data de alteração na Omie).
 const NF_FOLGA_DIAS = 5;
 
@@ -219,9 +220,62 @@ function syncOrdensProducao() {
   });
 }
 
-async function appTemModulo(modulo) {
+// Movimentos de estoque (com custo). Primeira carga: desde a primeira ordem de
+// produção (ou 90 dias); depois, os últimos 15 dias a cada carga.
+const ESTOQUE_FOLGA_DIAS = 15;
+function syncEstoqueMovimentos() {
+  return logged("estoqueMovimentos", "incremental", async (spec) => {
+    const app = appKey();
+    const r = await query(
+      `SELECT (SELECT MAX(data)::text FROM fato.estoque_movimento WHERE app_key=$1) AS ultima,
+              (SELECT MIN(COALESCE(data_conclusao, data_inclusao))::text FROM fato.ordem_producao WHERE app_key=$1) AS primeira_op`,
+      [app]
+    );
+    const { ultima, primeira_op: primeiraOp } = r.rows[0] || {};
+    let de;
+    if (ultima) {
+      de = new Date(`${ultima}T12:00:00`);
+      de.setDate(de.getDate() - ESTOQUE_FOLGA_DIAS);
+    } else if (primeiraOp) {
+      de = new Date(`${primeiraOp}T12:00:00`);
+    } else {
+      de = new Date();
+      de.setDate(de.getDate() - 90);
+    }
+    // A API corta períodos longos (devolveu só ~2 meses de um pedido de 3): vai de 30 em 30 dias.
+    const hoje = new Date();
+    let total = 0;
+    let pages = 0;
+    for (let ini = new Date(de); ini <= hoje; ini.setDate(ini.getDate() + 30)) {
+      const fim = new Date(ini);
+      fim.setDate(fim.getDate() + 29);
+      const param = {
+        dDtInicial: brDate(ini.toISOString()),
+        dDtFinal: brDate((fim > hoje ? hoje : fim).toISOString()),
+        lista_local_estoque: "TODOS",
+      };
+      await paginate(spec.url, spec.call, param, {
+        style: spec.style,
+        recordsKey: spec.recordsKey,
+        pageSize: 100,
+        onPage: async ({ page, totalPages, records, json }) => {
+          pages += 1;
+          if (page === 1) log(`estoque ${param.dDtInicial}-${param.dDtFinal}: ${totalPages} paginas`);
+          await saveStaging(spec.url, spec.call, json, page);
+          const rows = records.map((row) => m.mapEstoqueMovimento(row, app)).filter((x) => x.id_mov && x.codigo_produto_omie && x.tipo);
+          if (rows.length) await withTransaction((client) => bulkUpsert(client, "estoqueMovimento", rows));
+          total += rows.length;
+        },
+      });
+    }
+    return { total, paginas: pages };
+  });
+}
+
+// Algum dos módulos ligado na empresa.
+async function appTemModulo(modulos) {
   try {
-    const r = await query(`SELECT $2 = ANY(modulos_ativados) AS on FROM ops.aplicativo WHERE app_key=$1`, [appKey(), modulo]);
+    const r = await query(`SELECT $2::text[] && modulos_ativados AS on FROM ops.aplicativo WHERE app_key=$1`, [appKey(), modulos]);
     return Boolean(r.rows[0] && r.rows[0].on);
   } catch {
     return false;
@@ -233,6 +287,7 @@ const VENDAS_STEPS = [
   ["vendedores", syncVendedores],
   ["nfs", syncNfs],
   ["ordensProducao", syncOrdensProducao],
+  ["estoqueMovimentos", syncEstoqueMovimentos],
 ];
 
 function splitTitulos(records, app) {
@@ -588,7 +643,7 @@ async function loadApp(appKeyArg, label) {
   const report = await withOmieCreds({ ...creds, label: tag }, async () => {
     log("inicio da carga");
     const r = await runSteps(APP_STEPS);
-    if (await appTemModulo(MODULO_VENDAS)) Object.assign(r, await runSteps(VENDAS_STEPS));
+    if (await appTemModulo(MODULOS_VENDAS)) Object.assign(r, await runSteps(VENDAS_STEPS));
     try {
       await reconcile();
       r.reconciliacao = { ok: true };
@@ -663,6 +718,7 @@ module.exports = {
   syncVendedores,
   syncNfs,
   syncOrdensProducao,
+  syncEstoqueMovimentos,
   VENDAS_STEPS,
   reconcile,
 };

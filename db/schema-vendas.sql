@@ -136,4 +136,33 @@ CREATE TABLE IF NOT EXISTS fato.ordem_producao (
 CREATE INDEX IF NOT EXISTS idx_op_conclusao ON fato.ordem_producao (app_key, data_conclusao);
 COMMENT ON TABLE fato.ordem_producao IS 'Ordens de produção do Omie (quantidade produzida por produto e data).';
 
+-- ─────────────────────────────────────────────────────────────────────────────
+-- fato.estoque_movimento — estoque/consulta ListarMovimentoEstoque
+-- operacao 28 + tipo entrada = entrada da ordem de produção: cmc é o custo
+-- unitário do produto fabricado (base do "preço de custo pela OP").
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS fato.estoque_movimento (
+    id                      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    app_key                 VARCHAR(20)   NOT NULL,
+    id_mov                  BIGINT        NOT NULL,
+    codigo_produto_omie     BIGINT        NOT NULL,
+    tipo                    VARCHAR(10)   NOT NULL,     -- entrada | saida
+    data                    DATE,
+    descricao               VARCHAR(200),
+    operacao                VARCHAR(3),                 -- 11 venda, 21 compra, 28 ordem de produção...
+    cod_origem              VARCHAR(5),
+    des_origem              VARCHAR(80),
+    quantidade              NUMERIC(15,4)  NOT NULL DEFAULT 0,
+    cmc                     NUMERIC(15,6),
+    valor                   NUMERIC(15,6),
+    id_doc                  BIGINT,
+    id_ajuste               BIGINT,
+    codigo_local            BIGINT,
+    cancelamento            VARCHAR(1),
+    synced_at               TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    UNIQUE (app_key, id_mov, codigo_produto_omie, tipo)
+);
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_data ON fato.estoque_movimento (app_key, operacao, data);
+COMMENT ON TABLE fato.estoque_movimento IS 'Movimentos de estoque do Omie com custo (CMC): vendas, compras, consumo e entrada das ordens de produção.';
+
 COMMIT;

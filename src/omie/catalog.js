@@ -121,6 +121,12 @@ const CATALOG = {
     style: "pagina",
     recordsKey: "cadastros",
   },
+  estoqueMovimentos: {
+    url: "https://app.omie.com.br/api/v1/estoque/consulta/",
+    call: "ListarMovimentoEstoque",
+    style: "nPagina",
+    recordsKey: "movProdutoListar",
+  },
 };
 
 module.exports = { CATALOG };

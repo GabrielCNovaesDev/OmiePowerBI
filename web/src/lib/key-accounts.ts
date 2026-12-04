@@ -21,12 +21,14 @@ export type Rede = {
   // Rede com acordo comercial (desconto contratual, portal, antecipação): entra no
   // rateio das transferências sem cliente para as contas DESCONTO/DEVOLUÇÕES.
   contrato?: boolean;
+  // % do acordo sobre a nota (desconto contratual): identifica o desconto sem descrição.
+  acordo?: number;
 };
 
 export const REDES: Rede[] = [
   { id: "gbarbosa", nome: "GBarbosa (Cencosud)", sigla: "GB", cor: "#E30613", logo: "/logos/clientes/gbarbosa.png", raizes: ["39346861", "09182947"], nomeRe: "GBARBOSA|CENCOSUD", contrato: true },
-  { id: "atakarejo", nome: "Atakarejo", sigla: "AT", cor: "#1F2A6B", logo: "/logos/clientes/atakarejo.jpg", raizes: ["73849952"], nomeRe: "ATAKAREJO", contrato: true },
-  { id: "assai", nome: "Assaí (Sendas)", sigla: "AS", cor: "#0D4C92", logo: "/logos/clientes/assai.png", raizes: ["06057223"], nomeRe: "SENDAS|ASSAI", contrato: true },
+  { id: "atakarejo", nome: "Atakarejo", sigla: "AT", cor: "#1F2A6B", logo: "/logos/clientes/atakarejo.jpg", raizes: ["73849952"], nomeRe: "ATAKAREJO", contrato: true, acordo: 0.05 },
+  { id: "assai", nome: "Assaí (Sendas)", sigla: "AS", cor: "#0D4C92", logo: "/logos/clientes/assai.png", raizes: ["06057223"], nomeRe: "SENDAS|ASSAI", contrato: true, acordo: 0.035 },
   { id: "mateus", nome: "Mateus", sigla: "M", cor: "#E30613", logo: "/logos/clientes/mateus.png", raizes: ["03995515"], nomeRe: "MATEUS SUPERMERCADOS", contrato: true },
   { id: "bombom", nome: "Supermercado Bombom", sigla: "BB", cor: "#7C3AED", logo: "/logos/clientes/bombom.png", raizes: ["04136442"], nomeRe: "BOMBOM" },
   { id: "kibarato", nome: "Ki Barato", sigla: "KB", cor: "#F59E0B", logo: "/logos/clientes/kibarato.png", raizes: ["32860231"], nomeRe: "KI BARATO", contrato: true },
@@ -108,6 +110,23 @@ const VENDA_ITENS = `
     AND n.tp_nf = '1' AND n.data_cancelamento IS NULL AND COALESCE(n.denegada, 'N') <> 'S'
     AND i.cfop ~ '^[56]\\.(10[1-3]|40[1-5])$'`;
 
+// Custo pela ordem de produção: custo unitário (CMC) com que cada OP deu entrada
+// no estoque (fato.estoque_movimento, operação 28), médio por produto e mês. A venda
+// usa o custo do mês dela ou, sem produção no mês, o do último mês com produção.
+const CUSTO_OP = `custo_op AS (
+  SELECT app_key, codigo_produto_omie AS prod, to_char(data, 'YYYY-MM') AS ym,
+         SUM(quantidade * cmc) / NULLIF(SUM(quantidade), 0) AS custo
+  FROM fato.estoque_movimento
+  WHERE app_key = ANY($1::varchar[]) AND operacao = '28' AND tipo = 'entrada'
+    AND COALESCE(cancelamento, 'N') <> 'S' AND quantidade > 0 AND cmc > 0
+  GROUP BY 1, 2, 3
+)`;
+const comCustoOp = (alias: string) => `LEFT JOIN LATERAL (
+    SELECT c.custo FROM custo_op c
+    WHERE c.app_key = ${alias}.app_key AND c.prod = ${alias}.prod AND c.ym <= to_char(${alias}.d, 'YYYY-MM')
+    ORDER BY c.ym DESC LIMIT 1
+  ) co ON true`;
+
 // Linhas cruas do pg (numeric vem como texto); convertidas logo abaixo de cada consulta.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -170,8 +189,6 @@ export function resolverJanela(raw: string | undefined): Janela {
   return { de: `${ano}-01-01`, ate, deAnt: `${ano - 1}-01-01`, ateAnt: menosUmAno(ate), rotulo: String(ano), ano };
 }
 
-// Meta anual de faturamento (planilha "EVOLUÇÃO DAS VENDAS").
-export const META_ANUAL: Record<number, number> = { 2026: 8_050_000 };
 
 // ── Consultas de vendas ─────────────────────────────────────────────────────
 
@@ -252,19 +269,35 @@ export const getVendasPorMunicipio = cacheDados("ka-vendas-municipio-v2", async 
   return rows.map((r) => ({ cidade: r.cidade, uf: r.uf, valor: Number(r.valor), clientes: Number(r.clientes) }));
 });
 
-export type LinhaCliente = { cli: string; nome: string; cnpj: string | null; rede: string; valor: number; valor_ant: number; notas: number; ultima: string };
+export type LinhaCliente = {
+  cli: string;
+  nome: string;
+  cnpj: string | null;
+  rede: string;
+  valor: number;
+  valor_ant: number;
+  notas: number;
+  qtd: number;
+  // Custo pela OP das unidades vendidas (null = nenhum produto com OP no período).
+  custo: number | null;
+  ultima: string;
+};
 
-export const getTopClientes = cacheDados("ka-top-clientes", async (f: Filtro, j: Janela): Promise<LinhaCliente[]> => {
+export const getTopClientes = cacheDados("ka-top-clientes-v2", async (f: Filtro, j: Janela): Promise<LinhaCliente[]> => {
   const v = vendas(f);
   const p = v.params.length;
   const rows = await query<Row>(
-    `SELECT s.cli::text AS cli,
+    `WITH ${CUSTO_OP}
+     SELECT s.cli::text AS cli,
             COALESCE(MAX(NULLIF(c.nome_fantasia, '')), MAX(s.razao)) AS nome, MAX(s.cnpj) AS cnpj, MAX(s.rede) AS rede,
             COALESCE(SUM(s.v) FILTER (WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date), 0) AS valor,
             COALESCE(SUM(s.v) FILTER (WHERE s.d BETWEEN $${p + 3}::date AND $${p + 4}::date), 0) AS valor_ant,
             COUNT(DISTINCT s.id_nf) FILTER (WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date) AS notas,
+            COALESCE(SUM(s.q) FILTER (WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date), 0) AS qtd,
+            SUM(s.q * co.custo) FILTER (WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date) AS custo,
             MAX(s.d)::text AS ultima
      FROM ${v.sql} s
+     ${comCustoOp("s")}
      LEFT JOIN dim.cliente c ON c.app_key = s.app_key AND c.codigo_cliente_omie = s.cli
      WHERE s.d BETWEEN $${p + 3}::date AND $${p + 2}::date
      GROUP BY s.cli
@@ -280,22 +313,26 @@ export const getTopClientes = cacheDados("ka-top-clientes", async (f: Filtro, j:
     valor: Number(r.valor),
     valor_ant: Number(r.valor_ant),
     notas: Number(r.notas),
+    qtd: Number(r.qtd),
+    custo: r.custo == null ? null : Number(r.custo),
     ultima: r.ultima,
   }));
 });
 
 export type LinhaPreco = { ym: string; grupo: string; valor: number; qtd: number; custo: number; valor_com_custo: number; qtd_com_custo: number };
 
-export const getPrecosMensais = cacheDados("ka-precos", async (f: Filtro, j: Janela): Promise<LinhaPreco[]> => {
+export const getPrecosMensais = cacheDados("ka-precos-op", async (f: Filtro, j: Janela): Promise<LinhaPreco[]> => {
   const v = vendas(f);
   const p = v.params.length;
   const rows = await query<Row>(
-    `SELECT to_char(d, 'YYYY-MM') AS ym, grupo, SUM(v) AS valor, SUM(q) AS qtd,
-            COALESCE(SUM(custo), 0) AS custo,
-            COALESCE(SUM(v) FILTER (WHERE custo IS NOT NULL), 0) AS valor_com_custo,
-            COALESCE(SUM(q) FILTER (WHERE custo IS NOT NULL), 0) AS qtd_com_custo
+    `WITH ${CUSTO_OP}
+     SELECT to_char(s.d, 'YYYY-MM') AS ym, s.grupo, SUM(s.v) AS valor, SUM(s.q) AS qtd,
+            COALESCE(SUM(s.q * co.custo), 0) AS custo,
+            COALESCE(SUM(s.v) FILTER (WHERE co.custo IS NOT NULL), 0) AS valor_com_custo,
+            COALESCE(SUM(s.q) FILTER (WHERE co.custo IS NOT NULL), 0) AS qtd_com_custo
      FROM ${v.sql} s
-     WHERE d BETWEEN $${p + 1}::date AND $${p + 2}::date
+     ${comCustoOp("s")}
+     WHERE s.d BETWEEN $${p + 1}::date AND $${p + 2}::date
      GROUP BY 1, 2 ORDER BY 1, 2`,
     [...v.params, j.de, j.ate]
   );
@@ -385,10 +422,17 @@ export function grupoDaDescricao(desc: string): GrupoId {
 
 // ── Recebíveis das redes ────────────────────────────────────────────────────
 //
-// Notas = títulos a receber das redes, pela data do recebimento (última baixa).
-// Retido = lançamentos das contas DESCONTO e DEVOLUÇÕES do extrato, classificados
-// pela descrição; sem cliente no lançamento (transferência do Santander), vai
-// para a rede que teve recebimento no mesmo dia, rateado pelo valor recebido.
+// Mesmo método da planilha "Recebimentos DiPrimo" dos contadores:
+// - Notas: títulos a receber das redes baixados no período (data da última baixa
+//   em conta que não seja de abatimento).
+// - Abatimentos: lançamentos das contas DESCONTO e NFs DEVOLUÇÕES. Os que trazem
+//   cliente e número da NF entram no título dessa nota (e no período dele).
+// - Sem descrição clara ("DESCONTO" ou vazio): é desconto contratual o valor que
+//   bate com o % do acordo da rede sobre a nota; o que sobra é taxa de antecipação.
+// - Transferências sem cliente (ajustes feitos no lote de pagamento): a rede vem da
+//   NF citada na descrição, do código de fornecedor ou do lote do mesmo dia; sem
+//   nenhuma pista, rateio pelos recebimentos das redes com acordo naquele dia.
+// - A taxa de antecipação fica fora do total retido: é o custo de receber antes.
 
 export type TipoRetencao = "contratual" | "sem_detalhe" | "antecipacao" | "portal" | "devolucao" | "verificar" | "estorno";
 
@@ -396,26 +440,46 @@ export const TIPOS_RETENCAO: Array<{ id: TipoRetencao; nome: string; cor: string
   { id: "contratual", nome: "Desconto contratual", cor: "#4ea3d9" },
   { id: "sem_detalhe", nome: "Desconto sem detalhe", cor: "#93c5fd" },
   { id: "portal", nome: "Taxa de portal / dif. de preço", cor: "#e3b341" },
-  { id: "antecipacao", nome: "Taxa de antecipação", cor: "#8b5cf6" },
   { id: "devolucao", nome: "Devolução de venda", cor: "#e06a6a" },
   { id: "verificar", nome: "Compra/devolução de mercadoria (verificar)", cor: "#f4a3a3" },
+  { id: "antecipacao", nome: "Taxa de antecipação", cor: "#8b5cf6" },
   { id: "estorno", nome: "Estorno (volta ao banco)", cor: "#94a3b8" },
 ];
+
+// O que conta como "retido" (a antecipação é custo financeiro, à parte).
+export const TIPOS_RETIDO: TipoRetencao[] = ["contratual", "sem_detalhe", "portal", "devolucao", "verificar", "estorno"];
 
 const CONTA_TIPO = `(CASE WHEN upper(cc.descricao) LIKE '%DEVOLU%' AND upper(cc.descricao) NOT LIKE 'BAIXA%' THEN 'dev'
                           WHEN upper(cc.descricao) LIKE 'DESCONTO%' THEN 'desc' END)`;
 
-// Sobre o CTE "mov" (alias m): conta = desc | dev, valor, origem e observacoes.
-const OBS = `translate(upper(COALESCE(m.observacoes, '')), 'ÁÀÃÂÉÊÍÓÔÕÚÇ', 'AAAAEEIOOOUC')`;
+const semAcento = (s: string | null | undefined) =>
+  (s ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toUpperCase();
 
-const CLASSIFICA = `(CASE
-  WHEN m.valor < 0 AND m.origem ILIKE 'D%bito de Transfer%' THEN 'estorno'
-  WHEN m.conta = 'dev' AND m.valor < 0 THEN 'verificar'
-  WHEN m.conta = 'dev' THEN 'devolucao'
-  WHEN ${OBS} ~ 'ANTECIPA' THEN 'antecipacao'
-  WHEN ${OBS} ~ 'PORTAL|DIF.{0,6}PRE' THEN 'portal'
-  WHEN ${OBS} ~ 'CONTRAT|FORNEC|ANIVERS|[0-9],?[0-9]* ?%|FINANCEIRO|DESC' THEN 'contratual'
-  ELSE 'sem_detalhe' END)`;
+type Abatimento = {
+  id: string;
+  d: string;
+  valor: number;
+  obs: string | null;
+  conta: "desc" | "dev";
+  origem: string | null;
+  cli: string | null;
+  nf: string | null;
+  redeCli: string | null;
+};
+
+// Pela descrição; "ambiguo" = "DESCONTO" sozinho ou vazio (resolvido pelo % do acordo).
+function tipoPelaDescricao(m: Abatimento): TipoRetencao | "ambiguo" {
+  if (m.valor < 0 && /^D.BITO DE TRANSFER/.test(semAcento(m.origem))) return "estorno";
+  if (m.conta === "dev") return m.valor < 0 ? "verificar" : "devolucao";
+  const o = semAcento(m.obs);
+  if (/ANTECIPA/.test(o)) return "antecipacao";
+  if (/PORTAL|DIF.{0,6}PRE/.test(o)) return "portal";
+  if (/CONTRAT|FORNEC|ANIVERS|[0-9],?[0-9]* ?%|FINANCEIRO|ACORDO|SELL ?OUT|AQUIS|BONIFIC|VERBA/.test(o)) return "contratual";
+  return "ambiguo";
+}
 
 export type LinhaRecebiveis = {
   rede: string;
@@ -429,7 +493,7 @@ export type LinhaRecebiveis = {
 export type RecebiveisRedes = {
   linhas: LinhaRecebiveis[];
   mensal: Array<{ ym: string; notas: number; retido: Record<TipoRetencao, number> }>;
-  ultimos: Array<{ data: string; rede: string; tipo: TipoRetencao; valor: number; descricao: string | null; rateado: boolean }>;
+  ultimos: Array<{ data: string; rede: string; tipo: TipoRetencao; valor: number; descricao: string | null; rateado: boolean; nf: string | null }>;
   semDados: boolean;
 };
 
@@ -437,70 +501,216 @@ function vazioRetido(): Record<TipoRetencao, number> {
   return { contratual: 0, sem_detalhe: 0, antecipacao: 0, portal: 0, devolucao: 0, verificar: 0, estorno: 0 };
 }
 
-export const getRecebiveisRedes = cacheDados("ka-recebiveis", async (appKeys: string[], j: Janela): Promise<RecebiveisRedes> => {
-  const params = [appKeys, j.de, j.ate];
+export const totalRetido = (r: Record<TipoRetencao, number>) => TIPOS_RETIDO.reduce((s, t) => s + r[t], 0);
+
+const addDias = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+export const getRecebiveisRedes = cacheDados("ka-recebiveis-v2", async (appKeys: string[], j: Janela): Promise<RecebiveisRedes> => {
+  // Folga para casar abatimento e título que caem em lados opostos da janela.
+  const de = addDias(j.de, -60);
+  const ate = addDias(j.ate, 60);
   const redeCli = redeCase("c.cnpj_cpf", "c.razao_social");
-  // Títulos das redes recebidos no período (data = última baixa em conta que não seja de abatimento).
-  const titulosSql = `
-    WITH contas AS (
-      SELECT app_key, codigo_cc_omie, descricao FROM dim.conta_corrente WHERE app_key = ANY($1::varchar[])
+  const contas = `contas AS (SELECT app_key, codigo_cc_omie, descricao FROM dim.conta_corrente WHERE app_key = ANY($1::varchar[]))`;
+
+  const [titRows, movRows] = await Promise.all([
+    query<Row>(
+      `WITH ${contas},
+       rec AS (
+         SELECT t.app_key, t.codigo_titulo_omie AS id, t.codigo_cliente_omie AS cli, ${redeCli} AS rede,
+                NULLIF(ltrim(t.numero_documento_fiscal, '0'), '') AS nf,
+                t.valor_titulo AS valor, t.data_vencimento AS venc, MAX(b.data_baixa) AS receb
+         FROM fato.titulo t
+         JOIN fato.baixa b ON b.app_key = t.app_key AND b.codigo_titulo_omie = t.codigo_titulo_omie
+         JOIN contas cc ON cc.app_key = b.app_key AND cc.codigo_cc_omie = b.codigo_cc_omie
+         LEFT JOIN dim.cliente c ON c.app_key = t.app_key AND c.codigo_cliente_omie = t.codigo_cliente_omie
+         WHERE t.app_key = ANY($1::varchar[]) AND t.natureza = 'R' AND t.status <> 'CANCELADO'
+           AND upper(cc.descricao) NOT LIKE '%DESCONTO%' AND upper(cc.descricao) NOT LIKE '%DEVOLU%'
+         GROUP BY 1, 2, 3, 4, 5, 6, 7
+       )
+       SELECT app_key, id::text, cli::text, rede, nf, valor, venc::text, receb::text
+       FROM rec WHERE rede <> 'outros' AND receb BETWEEN $2::date AND $3::date`,
+      [appKeys, de, ate]
     ),
-    rec AS (
-      SELECT t.app_key, t.codigo_titulo_omie, ${redeCli} AS rede, t.valor_titulo AS valor, t.data_vencimento AS venc,
-             MAX(b.data_baixa) AS receb
-      FROM fato.titulo t
-      JOIN fato.baixa b ON b.app_key = t.app_key AND b.codigo_titulo_omie = t.codigo_titulo_omie
-      JOIN contas cc ON cc.app_key = b.app_key AND cc.codigo_cc_omie = b.codigo_cc_omie
-      LEFT JOIN dim.cliente c ON c.app_key = t.app_key AND c.codigo_cliente_omie = t.codigo_cliente_omie
-      WHERE t.app_key = ANY($1::varchar[]) AND t.natureza = 'R' AND t.status <> 'CANCELADO'
-        AND upper(cc.descricao) NOT LIKE '%DESCONTO%' AND upper(cc.descricao) NOT LIKE '%DEVOLU%'
-      GROUP BY 1, 2, 3, 4, 5
-    )`;
-  const titulos = await query<Row>(
-    `${titulosSql}
-     SELECT rede, to_char(receb, 'YYYY-MM') AS ym, COUNT(*) AS n, SUM(valor) AS valor,
-            SUM(valor) FILTER (WHERE venc > receb) AS antecipado,
-            SUM(valor * GREATEST(0, venc - receb)) AS dias_pond
-     FROM rec WHERE rede <> 'outros' AND receb BETWEEN $2::date AND $3::date
-     GROUP BY 1, 2`,
-    params
-  );
+    query<Row>(
+      `WITH ${contas}
+       SELECT * FROM (
+         SELECT e.app_key, e.codigo_lancamento::text AS id, e.data_lancamento::text AS d, e.valor_documento AS valor,
+                e.observacoes AS obs, ${CONTA_TIPO} AS conta, e.origem, e.codigo_cliente_omie::text AS cli,
+                NULLIF(ltrim(e.numero_documento_fiscal, '0'), '') AS nf,
+                CASE WHEN c.codigo_cliente_omie IS NOT NULL THEN ${redeCli} END AS rede_cli
+         FROM fato.extrato_movimento e
+         JOIN contas cc ON cc.app_key = e.app_key AND cc.codigo_cc_omie = e.codigo_cc_omie
+         LEFT JOIN dim.cliente c ON c.app_key = e.app_key AND c.codigo_cliente_omie = e.codigo_cliente_omie
+         WHERE e.app_key = ANY($1::varchar[]) AND e.valor_documento <> 0
+           AND COALESCE(e.situacao, '') NOT ILIKE 'Previsto%'
+           AND e.data_lancamento BETWEEN $2::date AND $3::date
+       ) x WHERE conta IS NOT NULL`,
+      [appKeys, de, ate]
+    ),
+  ]);
 
-  // Recebimentos por rede e dia (base do rateio das transferências sem cliente).
-  const retencoes = await query<Row>(
-    `${titulosSql},
-     dia AS (
-       SELECT receb AS d, rede, SUM(valor) AS v FROM rec WHERE rede = ANY($4::text[]) GROUP BY 1, 2
-     ),
-     mov AS (
-       SELECT e.app_key, e.codigo_lancamento, e.data_lancamento AS d, e.valor_documento AS valor, e.observacoes,
-              ${CONTA_TIPO} AS conta, e.origem,
-              CASE WHEN c.codigo_cliente_omie IS NOT NULL THEN ${redeCli} END AS rede_cli
-       FROM fato.extrato_movimento e
-       JOIN contas cc ON cc.app_key = e.app_key AND cc.codigo_cc_omie = e.codigo_cc_omie
-       LEFT JOIN dim.cliente c ON c.app_key = e.app_key AND c.codigo_cliente_omie = e.codigo_cliente_omie
-       WHERE e.app_key = ANY($1::varchar[]) AND e.valor_documento <> 0
-         AND COALESCE(e.situacao, '') NOT ILIKE 'Previsto%'
-         AND e.data_lancamento BETWEEN $2::date AND $3::date
-     ),
-     cls AS (
-       SELECT m.*, ${CLASSIFICA} AS tipo
-       FROM mov m WHERE m.conta IS NOT NULL
-     ),
-     atrib AS (
-       SELECT cl.d, cl.tipo, cl.observacoes, cl.valor, cl.rede_cli AS rede, 1.0::numeric AS peso, false AS rateado
-       FROM cls cl WHERE cl.rede_cli IS NOT NULL
-       UNION ALL
-       SELECT cl.d, cl.tipo, cl.observacoes, cl.valor, COALESCE(di.rede, 'nao_atribuido'),
-              COALESCE(di.v / NULLIF(SUM(di.v) OVER (PARTITION BY cl.app_key, cl.codigo_lancamento), 0), 1.0), di.rede IS NOT NULL
-       FROM cls cl LEFT JOIN dia di ON di.d = cl.d
-       WHERE cl.rede_cli IS NULL
-     )
-     SELECT d::text AS data, to_char(d, 'YYYY-MM') AS ym, rede, tipo, observacoes, rateado, SUM(valor * peso) AS valor
-     FROM atrib GROUP BY 1, 2, 3, 4, 5, 6`,
-    [...params, REDES.filter((r) => r.contrato).map((r) => r.id)]
-  );
+  type Titulo = { key: string; app: string; cli: string; rede: string; nf: string | null; valor: number; venc: string; receb: string };
+  const titulos: Titulo[] = titRows.map((t) => ({
+    key: `${t.app_key}|${t.id}`,
+    app: t.app_key,
+    cli: t.cli,
+    rede: t.rede,
+    nf: t.nf,
+    valor: Number(t.valor),
+    venc: t.venc,
+    receb: t.receb,
+  }));
+  const naJanela = (d: string) => d >= j.de && d <= j.ate;
 
+  // Títulos por cliente + NF (o abatimento traz os dois) e só por NF (citada em transferência).
+  const porClienteNf = new Map<string, Titulo[]>();
+  const porNf = new Map<string, Titulo[]>();
+  for (const t of titulos) {
+    if (!t.nf) continue;
+    const k1 = `${t.app}|${t.cli}|${t.nf}`;
+    porClienteNf.set(k1, [...(porClienteNf.get(k1) ?? []), t]);
+    const k2 = `${t.app}|${t.nf}`;
+    porNf.set(k2, [...(porNf.get(k2) ?? []), t]);
+  }
+  const maisProximo = (lista: Titulo[], d: string) =>
+    [...lista].sort((a, b) => Math.abs(Date.parse(a.receb) - Date.parse(d)) - Math.abs(Date.parse(b.receb) - Date.parse(d)))[0]!;
+
+  const movs: Array<Abatimento & { app: string }> = movRows.map((m) => ({
+    id: m.id,
+    app: m.app_key,
+    d: m.d,
+    valor: Number(m.valor),
+    obs: m.obs,
+    conta: m.conta,
+    origem: m.origem,
+    cli: m.cli,
+    nf: m.nf,
+    redeCli: m.rede_cli,
+  }));
+
+  type Atrib = { d: string; rede: string; tipo: TipoRetencao; valor: number; obs: string | null; presumido: boolean; nf: string | null };
+  const atribs: Atrib[] = [];
+
+  // 1) Abatimentos ligados a um título (cliente + NF): agrupa por título.
+  const porTitulo = new Map<string, { t: Titulo; itens: Array<Abatimento & { tipo: TipoRetencao | "ambiguo" }> }>();
+  const soltos: Array<Abatimento & { app: string }> = [];
+  for (const m of movs) {
+    const cand = m.cli && m.nf ? porClienteNf.get(`${m.app}|${m.cli}|${m.nf}`) : undefined;
+    if (!cand?.length) {
+      soltos.push(m);
+      continue;
+    }
+    const t = maisProximo(cand, m.d);
+    const g = porTitulo.get(t.key) ?? { t, itens: [] };
+    g.itens.push({ ...m, tipo: tipoPelaDescricao(m) });
+    porTitulo.set(t.key, g);
+  }
+  for (const { t, itens } of porTitulo.values()) {
+    if (!naJanela(t.receb)) continue;
+    const acordo = redePorId(t.rede).acordo;
+    const temContratual = itens.some((i) => i.tipo === "contratual");
+    const ambiguos = itens.filter((i) => i.tipo === "ambiguo");
+    // O mais próximo do % do acordo (tolerância de 0,75 p.p.) é o desconto contratual.
+    const alvo =
+      acordo && !temContratual && t.valor
+        ? [...ambiguos].sort((a, b) => Math.abs(a.valor - acordo * t.valor) - Math.abs(b.valor - acordo * t.valor))[0]
+        : undefined;
+    const alvoOk = alvo && Math.abs(alvo.valor / t.valor - acordo!) <= 0.0075 ? alvo : undefined;
+    for (const i of itens) {
+      let tipo: TipoRetencao;
+      let presumido = false;
+      if (i.tipo !== "ambiguo") tipo = i.tipo;
+      else {
+        presumido = true;
+        const temTexto = semAcento(i.obs).includes("DESC");
+        if (i === alvoOk) tipo = "contratual";
+        else if (acordo) tipo = temContratual || alvoOk || !temTexto ? "antecipacao" : "contratual";
+        else tipo = "contratual";
+      }
+      atribs.push({ d: t.receb, rede: t.rede, tipo, valor: i.valor, obs: i.obs, presumido, nf: t.nf });
+    }
+  }
+
+  // 2) Sem título: cliente conhecido → rede do cliente; senão pistas na descrição.
+  const tipoSolto = (m: Abatimento): TipoRetencao => {
+    const t = tipoPelaDescricao(m);
+    // Até mai/2026 o Omie lançava um desconto por pagamento, sem NF nem descrição:
+    // presumido contratual (mesmo critério da planilha).
+    return t === "ambiguo" ? "contratual" : t;
+  };
+  const fornecedor = (obs: string | null) => semAcento(obs).match(/FORNEC\D{0,3}(\d{3,})/)?.[1];
+  const redePelaNf = (m: Abatimento & { app: string }) => {
+    const redes = new Set<string>();
+    for (const x of semAcento(m.obs).matchAll(/(?:NF|NOTA)\D{0,8}(\d{2,9})/g)) {
+      for (const t of porNf.get(`${m.app}|${x[1]!.replace(/^0+/, "")}`) ?? []) redes.add(t.rede);
+    }
+    return redes.size === 1 ? [...redes][0]! : undefined;
+  };
+  const resolvidos = new Map<string, string>(); // id → rede
+  const redeFornecedor = new Map<string, string>();
+  for (const m of soltos) {
+    const r = m.redeCli ?? redePelaNf(m);
+    if (r) {
+      resolvidos.set(m.id, r);
+      const f = fornecedor(m.obs);
+      if (f && !m.redeCli) redeFornecedor.set(f, r);
+    }
+  }
+  for (const m of soltos) {
+    if (resolvidos.has(m.id)) continue;
+    const f = fornecedor(m.obs);
+    if (f && redeFornecedor.has(f)) resolvidos.set(m.id, redeFornecedor.get(f)!);
+  }
+  // Lote do dia: transferências do mesmo dia que já apontam todas para uma rede só.
+  const loteDia = new Map<string, Set<string>>();
+  for (const m of soltos) {
+    const r = resolvidos.get(m.id);
+    if (r && !m.redeCli) loteDia.set(m.d, (loteDia.get(m.d) ?? new Set()).add(r));
+  }
+  const redesDeLote = new Set([...loteDia.values()].flatMap((s) => [...s]));
+  // Rateio: recebimentos das redes com acordo no dia.
+  const contrato = new Set(REDES.filter((r) => r.contrato).map((r) => r.id));
+  const recebDia = new Map<string, Map<string, number>>();
+  for (const t of titulos) {
+    if (!contrato.has(t.rede)) continue;
+    const m = recebDia.get(t.receb) ?? new Map<string, number>();
+    m.set(t.rede, (m.get(t.rede) ?? 0) + t.valor);
+    recebDia.set(t.receb, m);
+  }
+  for (const m of soltos) {
+    if (!naJanela(m.d)) continue;
+    const tipo = tipoSolto(m);
+    const base = { d: m.d, tipo, obs: m.obs, nf: m.nf };
+    const r = resolvidos.get(m.id);
+    if (r) {
+      atribs.push({ ...base, rede: r, valor: m.valor, presumido: !m.redeCli });
+      continue;
+    }
+    const lote = loteDia.get(m.d);
+    if (lote?.size === 1) {
+      atribs.push({ ...base, rede: [...lote][0]!, valor: m.valor, presumido: true });
+      continue;
+    }
+    const dia = recebDia.get(m.d);
+    // Das redes que receberam no dia, só uma costuma acertar por transferência em lote.
+    const deLote = dia ? [...dia.keys()].filter((r) => redesDeLote.has(r)) : [];
+    if (deLote.length === 1) {
+      atribs.push({ ...base, rede: deLote[0]!, valor: m.valor, presumido: true });
+      continue;
+    }
+    const soma = dia ? [...dia.values()].reduce((s, v) => s + v, 0) : 0;
+    if (!dia || !soma) {
+      atribs.push({ ...base, rede: NAO_ATRIBUIDO.id, valor: m.valor, presumido: true });
+      continue;
+    }
+    for (const [rede, v] of dia) atribs.push({ ...base, rede, valor: (m.valor * v) / soma, presumido: true });
+  }
+
+  // 3) Totais por rede e por mês.
   const porRede = new Map<string, LinhaRecebiveis>();
   const linha = (rede: string) => {
     let l = porRede.get(rede);
@@ -511,7 +721,7 @@ export const getRecebiveisRedes = cacheDados("ka-recebiveis", async (appKeys: st
     return l;
   };
   // Série mensal só das redes com acordo de desconto (as demais diluiriam o % retido).
-  const temAcordo = (rede: string) => rede === NAO_ATRIBUIDO.id || Boolean(REDES.find((r) => r.id === rede)?.contrato);
+  const temAcordo = (rede: string) => rede === NAO_ATRIBUIDO.id || contrato.has(rede);
   const porMes = new Map<string, { ym: string; notas: number; retido: Record<TipoRetencao, number> }>();
   const mes = (ym: string) => {
     let m = porMes.get(ym);
@@ -522,34 +732,29 @@ export const getRecebiveisRedes = cacheDados("ka-recebiveis", async (appKeys: st
     return m;
   };
   for (const t of titulos) {
+    if (!naJanela(t.receb)) continue;
     const l = linha(t.rede);
-    l.notas += Number(t.valor);
-    l.qtd_titulos += Number(t.n);
-    l.antecipado += Number(t.antecipado ?? 0);
-    l.dias_pond += Number(t.dias_pond ?? 0);
-    if (temAcordo(t.rede)) mes(t.ym).notas += Number(t.valor);
+    l.notas += t.valor;
+    l.qtd_titulos += 1;
+    if (t.venc > t.receb) {
+      l.antecipado += t.valor;
+      l.dias_pond += t.valor * Math.round((Date.parse(t.venc) - Date.parse(t.receb)) / 86_400_000);
+    }
+    if (temAcordo(t.rede)) mes(t.receb.slice(0, 7)).notas += t.valor;
   }
-  for (const r of retencoes) {
-    const tipo = r.tipo as TipoRetencao;
-    linha(r.rede).retido[tipo] += Number(r.valor);
-    if (temAcordo(r.rede)) mes(r.ym).retido[tipo] += Number(r.valor);
+  for (const a of atribs) {
+    linha(a.rede).retido[a.tipo] += a.valor;
+    if (temAcordo(a.rede)) mes(a.d.slice(0, 7)).retido[a.tipo] += a.valor;
   }
-  const ultimos = [...retencoes]
-    .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : Math.abs(Number(b.valor)) - Math.abs(Number(a.valor))))
+  const ultimos = [...atribs]
+    .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : Math.abs(b.valor) - Math.abs(a.valor)))
     .slice(0, 14)
-    .map((r) => ({
-      data: r.data,
-      rede: r.rede,
-      tipo: r.tipo as TipoRetencao,
-      valor: Number(r.valor),
-      descricao: r.observacoes,
-      rateado: r.rateado === "true" || (r.rateado as unknown) === true,
-    }));
+    .map((a) => ({ data: a.d, rede: a.rede, tipo: a.tipo, valor: a.valor, descricao: a.obs, rateado: a.presumido, nf: a.nf }));
   return {
     linhas: [...porRede.values()].sort((a, b) => b.notas - a.notas),
     mensal: [...porMes.values()].sort((a, b) => a.ym.localeCompare(b.ym)),
     ultimos,
-    semDados: !titulos.length && !retencoes.length,
+    semDados: !titulos.length && !movs.length,
   };
 });
 

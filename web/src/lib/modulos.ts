@@ -14,6 +14,7 @@ export type ModuloId =
   | "custos"
   | "despesas"
   | "nfs"
+  | "analise_vendas"
   | "key_accounts"
   | "qa"
   | "validacao"
@@ -55,11 +56,19 @@ export const MODULOS: Modulo[] = [
   { id: "despesas", label: "Despesas", grupo: "Dashboards", href: "/despesas" },
   { id: "nfs", label: "NFs", grupo: "Dashboards", href: "/nfs" },
   {
+    id: "analise_vendas",
+    label: "Análise das Vendas",
+    grupo: "Dashboards",
+    href: "/analise-vendas",
+    descricao: "Vendas por NF-e, produtos, preço e custo, produção e municípios (carrega NF-e, OPs e estoque)",
+    optIn: true,
+  },
+  {
     id: "key_accounts",
-    label: "Detalhamento de Key Accounts",
+    label: "Key Accounts",
     grupo: "Dashboards",
     href: "/key-accounts",
-    descricao: "Vendas por NF-e, produção e recebíveis das grandes redes (carrega NF-e e OPs)",
+    descricao: "Recebíveis das grandes redes: descontos, devoluções e antecipação",
     optIn: true,
   },
   { id: "qa", label: "Q&A", grupo: "Dashboards", href: "/qa" },

@@ -17,6 +17,7 @@ export const DASHBOARDS = [
   { href: "/custos", label: "Custos" },
   { href: "/despesas", label: "Despesas" },
   { href: "/nfs", label: "NFs" },
+  { href: "/analise-vendas", label: "Análise das Vendas" },
   { href: "/key-accounts", label: "Key Accounts" },
   { href: "/qa", label: "Q&A" },
 ];
@@ -58,8 +59,8 @@ export function DashTabs({ hidden: base = [], porEmpresa = {} }: NavProps) {
           <Link
             key={item.href}
             href={hrefKeepFilters(item.href, searchParams)}
-            // Key Accounts é pesada (muitos gráficos): já deixa carregada em segundo plano.
-            prefetch={item.href === "/key-accounts" ? true : undefined}
+            // Telas pesadas (muitos gráficos): já deixa carregadas em segundo plano.
+            prefetch={item.href === "/analise-vendas" || item.href === "/key-accounts" ? true : undefined}
             className={cn(
               "rounded-full border px-3 py-1 text-xs",
               active ? "border-cyan bg-cyan text-white" : "border-white/20 text-white/80 hover:bg-white/10"

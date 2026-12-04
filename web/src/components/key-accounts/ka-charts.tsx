@@ -28,62 +28,84 @@ const eixoValor = (f: Formato) => ({
   splitLine: { lineStyle: { color: GRID } },
 });
 
+// Rótulo curto em cima da coluna: "1,6 mi", "563 mil", "5,26", "12,3%".
+function rotulo(v: number, f: Formato): string {
+  if (!Number.isFinite(v) || v === 0) return "";
+  if (f === "pct") return `${(v * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+  if (f === "preco") return v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const a = Math.abs(v);
+  if (a >= 1_000_000) return `${(v / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+  if (a >= 10_000) return `${Math.round(v / 1000).toLocaleString("pt-BR")} mil`;
+  if (a >= 1000) return `${(v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  return v.toLocaleString("pt-BR", { maximumFractionDigits: f === "money" ? 0 : 1 });
+}
+
+// Muitas colunas: rótulo na vertical para não encavalar.
+function rotuloColuna(f: Formato, totalColunas: number) {
+  const vertical = totalColunas > 16;
+  return {
+    show: true,
+    position: "top" as const,
+    distance: 4,
+    color: INK,
+    fontSize: vertical ? 9 : 10,
+    ...(vertical ? { rotate: 90, align: "left" as const, verticalAlign: "middle" as const } : {}),
+    formatter: (p: { value: unknown }) => rotulo(Number(p.value), f),
+  };
+}
+
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
-// Mês a mês, uma série por ano (comparação entre anos). null = mês sem dado.
+// Mês a mês, uma coluna por ano lado a lado (comparação entre anos). null = mês sem dado.
 export function MesesPorAno({
   anos,
   formato,
-  tipo = "line",
-  height = 300,
+  height = 320,
 }: {
   anos: Array<{ ano: string; data: Array<number | null> }>;
   formato: Formato;
-  tipo?: "line" | "bar";
   height?: number;
 }) {
   if (!anos.length) return <Chart option={null} />;
   const cores = CORES_ANO.slice(-anos.length);
+  const colunas = 12 * anos.length;
   const option: EChartsOption = {
     color: cores,
-    tooltip: { trigger: "axis", valueFormatter: (v) => (v == null ? "—" : fmt(Number(v), formato)) },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v) => (v == null ? "—" : fmt(Number(v), formato)) },
     legend: { bottom: 0, textStyle: { color: MIST }, icon: "roundRect" },
-    grid: { left: 8, right: 16, top: 20, bottom: 40, containLabel: true },
+    grid: { left: 8, right: 16, top: colunas > 16 ? 46 : 26, bottom: 40, containLabel: true },
     xAxis: { type: "category", data: MESES, axisLabel: { color: MIST }, axisTick: { show: false } },
     yAxis: eixoValor(formato),
     animationDuration: 900,
     animationEasing: "cubicOut",
     series: anos.map((a, i) => ({
       name: a.ano,
-      type: tipo,
+      type: "bar" as const,
       data: a.data,
-      smooth: true,
-      connectNulls: false,
-      symbolSize: 6,
-      barMaxWidth: 14,
-      lineStyle: { width: i === anos.length - 1 ? 3 : 2 },
-      itemStyle: tipo === "bar" ? { borderRadius: [3, 3, 0, 0] } : undefined,
-      emphasis: { focus: "series" },
+      barMaxWidth: 16,
+      barGap: "8%",
+      itemStyle: { borderRadius: [3, 3, 0, 0] },
+      label: rotuloColuna(formato, colunas),
+      labelLayout: { hideOverlap: true },
+      emphasis: { focus: "series" as const },
       animationDelay: (idx: number) => idx * 25 + i * 120,
     })),
   };
   return <Chart option={option} height={height} />;
 }
 
-// Faturamento anual com crescimento sobre o ano anterior e meta do ano corrente.
+// Faturamento anual com o crescimento sobre o ano anterior.
 export function Anual({
   anos,
   valores,
   parcial,
   crescimentoParcial,
-  meta,
 }: {
   anos: string[];
   valores: number[];
   parcial?: string;
   // Ano em curso: crescimento sobre o mesmo período do ano anterior, não o ano todo.
   crescimentoParcial?: number | null;
-  meta?: { ano: string; valor: number } | null;
 }) {
   if (!anos.length) return <Chart option={null} />;
   const cresc = valores.map((v, i) => {
@@ -103,7 +125,7 @@ export function Anual({
         return `${anos[i]}${anos[i] === parcial ? " (parcial)" : ""}<br/>${linhas.join("<br/>")}`;
       },
     },
-    grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
+    grid: { left: 8, right: 16, top: 40, bottom: 8, containLabel: true },
     xAxis: { type: "category", data: anos, axisLabel: { color: INK, fontWeight: 600 }, axisTick: { show: false } },
     yAxis: eixoValor("money"),
     series: [
@@ -113,11 +135,7 @@ export function Anual({
         barMaxWidth: 56,
         data: valores.map((v, i) => ({
           value: v,
-          itemStyle: {
-            color: anos[i] === parcial ? "#00c2d4" : "#4ea3d9",
-            borderRadius: [6, 6, 0, 0],
-            opacity: anos[i] === parcial ? 1 : 0.9,
-          },
+          itemStyle: { color: anos[i] === parcial ? "#00c2d4" : "#4ea3d9", borderRadius: [6, 6, 0, 0] },
         })),
         label: {
           show: true,
@@ -125,93 +143,94 @@ export function Anual({
           color: INK,
           fontSize: 11,
           formatter: (p) => {
-            const i = p.dataIndex;
-            const c = cresc[i];
-            return c == null ? compactMoney(Number(p.value)) : `${compactMoney(Number(p.value))}\n{${c >= 0 ? "up" : "down"}|${c >= 0 ? "▲" : "▼"} ${fmt(Math.abs(c), "pct")}}`;
+            const c = cresc[p.dataIndex];
+            const v = rotulo(Number(p.value), "money");
+            return c == null ? v : `${v}\n{${c >= 0 ? "up" : "down"}|${c >= 0 ? "▲" : "▼"} ${fmt(Math.abs(c), "pct")}}`;
           },
           rich: { up: { color: "#2f9e6b", fontWeight: 600, fontSize: 10 }, down: { color: "#d1495b", fontWeight: 600, fontSize: 10 } },
         },
         animationDelay: (idx: number) => idx * 150,
       },
-      ...(meta
-        ? [
-            {
-              name: `Meta ${meta.ano}`,
-              type: "bar" as const,
-              barGap: "-100%",
-              barMaxWidth: 56,
-              z: 0,
-              data: anos.map((a) => (a === meta.ano ? meta.valor : null)),
-              itemStyle: { color: "rgba(0,194,212,0.08)", borderColor: "#00c2d4", borderType: "dashed" as const, borderWidth: 1.5, borderRadius: [6, 6, 0, 0] },
-              label: { show: false },
-              emphasis: { disabled: true },
-            },
-          ]
-        : []),
     ],
   };
   return <Chart option={option} height={300} />;
 }
 
-// Barras (eixo da esquerda) + linha opcional (eixo da direita).
-export function BarrasLinha({
+// Colunas com valor em cima. Lado a lado por padrão; empilhar = colunas sobrepostas
+// (uma pilha só, menos as séries com pilha própria). eixoDireito: outra escala.
+export type SerieColuna = {
+  nome: string;
+  data: Array<number | null>;
+  cor: string;
+  formato?: Formato;
+  eixoDireito?: boolean;
+  foraDaPilha?: boolean;
+};
+
+export function Colunas({
   labels,
-  barras,
-  linha,
-  formatoBarras,
+  series,
+  formato,
   empilhar = false,
-  height = 300,
+  height = 320,
 }: {
   labels: string[];
-  barras: Array<{ nome: string; data: number[]; cor: string }>;
-  linha?: { nome: string; data: Array<number | null>; cor: string; formato: Formato };
-  formatoBarras: Formato;
+  series: SerieColuna[];
+  formato: Formato;
   empilhar?: boolean;
   height?: number;
 }) {
-  if (!labels.length) return <Chart option={null} />;
+  if (!labels.length || !series.length) return <Chart option={null} />;
+  const direita = series.find((s) => s.eixoDireito);
+  const fmtSerie = (s: SerieColuna) => s.formato ?? formato;
+  const grupos = empilhar ? new Set(series.map((s) => (s.foraDaPilha ? s.nome : "pilha"))).size : series.length;
+  const colunas = labels.length * grupos;
+  const pilha = series.filter((s) => empilhar && !s.foraDaPilha);
+  // Total da pilha em cima da última série empilhada.
+  const totais = labels.map((_, i) => pilha.reduce((t, s) => t + (s.data[i] ?? 0), 0));
   const option: EChartsOption = {
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "shadow" },
       formatter: (p: unknown) => {
-        const arr = p as Array<{ seriesName: string; value: number | null; marker: string; seriesIndex: number; axisValueLabel: string }>;
+        const arr = p as Array<{ seriesIndex: number; value: number | null; marker: string; axisValueLabel: string; dataIndex: number }>;
         const linhas = arr
           .filter((x) => x.value != null && x.value !== 0)
-          .map((x) => `${x.marker}${x.seriesName}: <b>${fmt(Number(x.value), linha && x.seriesIndex === barras.length ? linha.formato : formatoBarras)}</b>`);
+          .map((x) => {
+            const s = series[x.seriesIndex]!;
+            return `${x.marker}${s.nome}: <b>${fmt(Number(x.value), fmtSerie(s))}</b>`;
+          });
+        if (pilha.length > 1) linhas.push(`Total: <b>${fmt(totais[arr[0]?.dataIndex ?? 0] ?? 0, formato)}</b>`);
         return `${arr[0]?.axisValueLabel ?? ""}<br/>${linhas.join("<br/>")}`;
       },
     },
-    legend: { bottom: 0, textStyle: { color: MIST }, icon: "roundRect" },
-    grid: { left: 8, right: linha ? 8 : 16, top: 20, bottom: 40, containLabel: true },
+    legend: { bottom: 0, textStyle: { color: MIST }, icon: "roundRect", type: "scroll" },
+    grid: { left: 8, right: direita ? 8 : 16, top: colunas > 16 ? 46 : 26, bottom: 40, containLabel: true },
     xAxis: { type: "category", data: labels, axisLabel: { color: MIST }, axisTick: { show: false } },
-    yAxis: [eixoValor(formatoBarras), ...(linha ? [{ ...eixoValor(linha.formato), splitLine: { show: false } }] : [])],
+    yAxis: [eixoValor(formato), ...(direita ? [{ ...eixoValor(fmtSerie(direita)), splitLine: { show: false } }] : [])],
     animationDuration: 900,
-    series: [
-      ...barras.map((b, i) => ({
-        name: b.nome,
+    series: series.map((s) => {
+      const naPilha = empilhar && !s.foraDaPilha;
+      const ultimaDaPilha = naPilha && s === pilha[pilha.length - 1];
+      return {
+        name: s.nome,
         type: "bar" as const,
-        stack: empilhar ? "total" : undefined,
-        data: b.data,
+        stack: naPilha ? "pilha" : undefined,
+        yAxisIndex: s.eixoDireito ? 1 : 0,
+        data: s.data,
         barMaxWidth: 26,
-        itemStyle: { color: b.cor, borderRadius: empilhar && i < barras.length - 1 ? 0 : ([3, 3, 0, 0] as number[]) },
+        barGap: "10%",
+        itemStyle: { color: s.cor, borderRadius: naPilha && !ultimaDaPilha ? 0 : ([3, 3, 0, 0] as number[]) },
+        label: naPilha
+          ? ultimaDaPilha
+            ? { ...rotuloColuna(formato, colunas), formatter: (p: { dataIndex: number }) => rotulo(totais[p.dataIndex] ?? 0, formato) }
+            : { show: false }
+          : rotuloColuna(fmtSerie(s), colunas),
+        labelLayout: { hideOverlap: true },
+        emphasis: { focus: "series" as const },
         animationDelay: (idx: number) => idx * 30,
-      })),
-      ...(linha
-        ? [
-            {
-              name: linha.nome,
-              type: "line" as const,
-              yAxisIndex: 1,
-              data: linha.data,
-              smooth: true,
-              symbolSize: 7,
-              lineStyle: { width: 2.5, color: linha.cor },
-              itemStyle: { color: linha.cor },
-            },
-          ]
-        : []),
-    ],
+      };
+    }),
   };
   return <Chart option={option} height={height} />;
 }
@@ -243,47 +262,6 @@ export function Rosca({ data, centro }: { data: Array<{ name: string; value: num
     graphic: [{ type: "text", left: "center", top: "middle", style: { text: centro, fill: INK, fontSize: 15, fontWeight: 600 } }],
   };
   return <Chart option={option} height={280} />;
-}
-
-// Várias linhas sobre rótulos livres (ex.: preço médio por grupo, mês a mês).
-export function Linhas({
-  labels,
-  series,
-  formato,
-  height = 280,
-}: {
-  labels: string[];
-  // eixoDireito: série em outra escala (ex.: saco de 25 kg ao lado do pacote de pão).
-  series: Array<{ nome: string; data: Array<number | null>; cor: string; eixoDireito?: boolean }>;
-  formato: Formato;
-  height?: number;
-}) {
-  if (!labels.length || !series.length) return <Chart option={null} />;
-  const temDireito = series.some((s) => s.eixoDireito);
-  const option: EChartsOption = {
-    tooltip: { trigger: "axis", valueFormatter: (v) => (v == null ? "—" : fmt(Number(v), formato)) },
-    legend: { bottom: 0, textStyle: { color: MIST }, icon: "roundRect", type: "scroll" },
-    grid: { left: 8, right: 16, top: 20, bottom: 40, containLabel: true },
-    xAxis: { type: "category", data: labels, axisLabel: { color: MIST }, axisTick: { show: false } },
-    yAxis: [
-      { ...eixoValor(formato), scale: true },
-      ...(temDireito ? [{ ...eixoValor(formato), scale: true, splitLine: { show: false } }] : []),
-    ],
-    animationDuration: 900,
-    series: series.map((s) => ({
-      name: s.nome,
-      type: "line" as const,
-      yAxisIndex: s.eixoDireito ? 1 : 0,
-      data: s.data,
-      smooth: true,
-      connectNulls: true,
-      lineStyle: s.eixoDireito ? { width: 2.2, color: s.cor, type: "dashed" as const } : { width: 2.2, color: s.cor },
-      symbolSize: 6,
-      itemStyle: { color: s.cor },
-      emphasis: { focus: "series" as const },
-    })),
-  };
-  return <Chart option={option} height={height} />;
 }
 
 // Mapa de Sergipe por município (malha do IBGE em /geo/sergipe.json), com faixas de

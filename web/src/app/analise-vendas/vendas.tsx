@@ -1,16 +1,15 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Factory, MapPin, Store, Target } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Factory, MapPin, Store } from "lucide-react";
 import { Card, DataTable } from "@/components/ui";
 import { MarcaSelo } from "@/components/marca";
 import { HBarChart } from "@/components/charts";
-import { Anual, BarrasLinha, Linhas, MapaSergipe, MesesPorAno, Rosca } from "@/components/key-accounts/ka-charts";
+import { Anual, Colunas, MapaSergipe, MesesPorAno, Rosca } from "@/components/key-accounts/ka-charts";
 import { fmt } from "@/lib/ka-format";
 import { BarraProgresso, ContaAte } from "@/components/key-accounts/ka-ui";
 import { cn, formatDate, money } from "@/lib/format";
 import { hrefWith } from "@/lib/params-shared";
 import { todayISO } from "@/lib/period";
 import {
-  META_ANUAL,
   OUTROS,
   getPrecosMensais,
   getProducao,
@@ -78,12 +77,10 @@ export async function AbaVendas({
   filtro,
   janela,
   raw,
-  cobertura,
 }: {
   filtro: Filtro;
   janela: Janela;
   raw: Record<string, string | string[] | undefined>;
-  cobertura: { de: string | null; ate: string | null };
 }) {
   const [meses, grupos, redes, municipios, clientes, precos, producao] = await Promise.all([
     getVendasMensais(filtro),
@@ -106,14 +103,8 @@ export async function AbaVendas({
   const clientesMes = naJanela.length ? soma(naJanela, "clientes") / naJanela.length : 0;
   const ticket = soma(naJanela, "clientes") ? fat / soma(naJanela, "clientes") : 0;
 
-  // Meta do ano e ritmo esperado até hoje.
-  const meta = janela.ano ? META_ANUAL[janela.ano] : undefined;
   const hoje = todayISO();
   const anoCorrente = janela.ano === Number(hoje.slice(0, 4));
-  const diaDoAno = anoCorrente
-    ? (Date.parse(`${hoje}T12:00:00`) - Date.parse(`${hoje.slice(0, 4)}-01-01T12:00:00`)) / 86_400_000 + 1
-    : 365;
-  const ritmo = diaDoAno / 365;
 
   const ultimoAno = Number((janela.ano ?? Number(hoje.slice(0, 4))));
   const anuais = [...new Set(meses.map((m) => m.ym.slice(0, 4)))]
@@ -146,6 +137,7 @@ export async function AbaVendas({
     ...s,
     nome: mediana && mediaPreco(s.data) > mediana * 4 ? `${s.nome} (eixo direito)` : s.nome,
     eixoDireito: mediana > 0 && mediaPreco(s.data) > mediana * 4,
+    formato: "preco" as const,
   }));
   const tabelaPreco = mesesJanela.map((ym) => {
     const rows = precos.filter((p) => p.ym === ym);
@@ -162,10 +154,13 @@ export async function AbaVendas({
       custoUnit: qCusto ? custo / qCusto : null,
       precoComCusto: qCusto ? vCusto / qCusto : null,
       cobertura: valor ? vCusto / valor : 0,
+      vCusto,
+      qCusto,
+      custo,
     };
   });
 
-  const href = (patch: Record<string, string | undefined>) => hrefWith(raw, "/key-accounts", patch);
+  const href = (patch: Record<string, string | undefined>) => hrefWith(raw, "/analise-vendas", patch);
 
   return (
     <div className="space-y-6">
@@ -177,31 +172,12 @@ export async function AbaVendas({
           </p>
           <Delta v={variacao(fat, fatAnt)} />
         </Indicador>
-        {meta ? (
-          <Indicador i={1} rotulo={`Meta ${janela.ano}`} icon={Target}>
-            <p className="text-2xl font-semibold tracking-tight">
-              <ContaAte valor={fat / meta} formato="pct" />
-              <span className="ml-1 text-xs font-normal text-mist">de {fmt(meta, "money", true)}</span>
-            </p>
-            <BarraProgresso pct={fat / meta} marca={anoCorrente ? ritmo : undefined} />
-            <p className="mt-1 text-xs text-mist">
-              {anoCorrente
-                ? fat / meta >= ritmo
-                  ? `Acima do ritmo (esperado ${fmt(ritmo, "pct")} até hoje)`
-                  : `Faltam ${fmt(meta - fat, "money", true)} · ritmo esperado ${fmt(ritmo, "pct")}`
-                : fat >= meta
-                  ? "Meta atingida"
-                  : `Faltaram ${fmt(meta - fat, "money", true)}`}
-            </p>
-          </Indicador>
-        ) : (
           <Indicador i={1} rotulo="Volume vendido">
             <p className="text-2xl font-semibold tracking-tight">
               <ContaAte valor={qtd} formato="num" /> <span className="text-xs font-normal text-mist">un.</span>
             </p>
             <Delta v={variacao(qtd, soma(meses.filter((m) => m.ym >= janela.deAnt.slice(0, 7) && m.ym <= janela.ateAnt.slice(0, 7)), "qtd"))} />
           </Indicador>
-        )}
         <Indicador i={2} rotulo="Participação das redes">
           <p className="text-2xl font-semibold tracking-tight">
             <ContaAte valor={fat ? fatKa / fat : 0} formato="pct" />
@@ -294,22 +270,23 @@ export async function AbaVendas({
             valores={anuais.map((a) => a.valor)}
             parcial={hoje.slice(0, 4)}
             crescimentoParcial={anoCorrente ? variacao(fat, fatAnt) : undefined}
-            meta={meta && janela.ano ? { ano: String(janela.ano), valor: meta } : null}
           />
         </Card>
         <Card>
-          <Titulo extra="Cada linha é um ano">Comparativo mensal entre anos</Titulo>
+          <Titulo extra="Uma cor por ano">Comparativo mensal entre anos</Titulo>
           <MesesPorAno anos={porAno(meses, (m) => m.valor, ultimoAno)} formato="money" />
         </Card>
       </section>
 
       <Card>
         <Titulo extra={janela.rotulo}>Vendas e volume por mês</Titulo>
-        <BarrasLinha
+        <Colunas
           labels={naJanela.map((m) => rotuloMes(m.ym))}
-          barras={[{ nome: "Faturamento", data: naJanela.map((m) => m.valor), cor: "#4ea3d9" }]}
-          linha={{ nome: "Unidades vendidas", data: naJanela.map((m) => m.qtd), cor: "#e3b341", formato: "num" }}
-          formatoBarras="money"
+          series={[
+            { nome: "Faturamento", data: naJanela.map((m) => m.valor), cor: "#4ea3d9" },
+            { nome: "Unidades vendidas (eixo direito)", data: naJanela.map((m) => m.qtd), cor: "#e3b341", formato: "num", eixoDireito: true },
+          ]}
+          formato="money"
         />
       </Card>
 
@@ -342,6 +319,12 @@ export async function AbaVendas({
                   <Delta key="d" v={variacao(g.valor, g.valor_ant)} sufixo="" />,
                 ];
               })}
+            footer={(() => {
+              const v = grupos.reduce((t, g) => t + g.valor, 0);
+              const va = grupos.reduce((t, g) => t + g.valor_ant, 0);
+              const q = grupos.reduce((t, g) => t + g.qtd, 0);
+              return ["Total", money(v), fmt(fat ? v / fat : 0, "pct"), fmt(q, "num"), q ? fmt(v / q, "preco") : "—", <Delta key="d" v={variacao(v, va)} sufixo="" />];
+            })()}
           />
         </Card>
       </section>
@@ -349,7 +332,7 @@ export async function AbaVendas({
       <section className="grid gap-4 xl:grid-cols-2">
         <Card>
           <Titulo extra="Faturamento ÷ unidades, por grupo">Preço médio por mês</Titulo>
-          <Linhas labels={mesesJanela.map(rotuloMes)} series={precoSeries} formato="preco" />
+          <Colunas labels={mesesJanela.map(rotuloMes)} series={precoSeries} formato="preco" />
         </Card>
         <Card>
           <Titulo extra="Faturamento do mês ÷ clientes que compraram">Ticket médio por cliente</Titulo>
@@ -357,7 +340,7 @@ export async function AbaVendas({
         </Card>
         <Card>
           <Titulo extra="Clientes distintos que compraram no mês">Clientes ativos por mês</Titulo>
-          <MesesPorAno anos={porAno(meses, (m) => m.clientes, ultimoAno)} formato="num" tipo="bar" />
+          <MesesPorAno anos={porAno(meses, (m) => m.clientes, ultimoAno)} formato="num" />
         </Card>
         <Card>
           <Titulo extra="NF-e de venda emitidas">Notas por mês</Titulo>
@@ -403,19 +386,20 @@ export async function AbaVendas({
         {producao.meses.length ? (
           <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
             <div>
-              <BarrasLinha
+              <Colunas
                 labels={producao.meses.map((m) => rotuloMes(m.ym))}
-                barras={[
+                series={[
                   { nome: "Produzido", data: producao.meses.map((m) => m.produzido), cor: "#94a3b8" },
                   { nome: "Vendido", data: producao.meses.map((m) => m.vendido), cor: "#2f9e6b" },
+                  {
+                    nome: "Sobra (% do vendido, eixo direito)",
+                    data: producao.meses.map((m) => (m.vendido ? (m.produzido - m.vendido) / m.vendido : null)),
+                    cor: "#d1495b",
+                    formato: "pct",
+                    eixoDireito: true,
+                  },
                 ]}
-                linha={{
-                  nome: "Sobra (% do vendido)",
-                  data: producao.meses.map((m) => (m.vendido ? (m.produzido - m.vendido) / m.vendido : null)),
-                  cor: "#d1495b",
-                  formato: "pct",
-                }}
-                formatoBarras="num"
+                formato="num"
               />
             </div>
             <DataTable
@@ -432,6 +416,11 @@ export async function AbaVendas({
                   sobra == null ? "—" : <span className={sobra > 0.1 ? "text-loss" : sobra < 0 ? "text-receive" : "text-gain"}>{fmt(sobra, "pct")}</span>,
                 ];
               })}
+              footer={(() => {
+                const pr = producao.produtos.reduce((t, p) => t + p.produzido, 0);
+                const vd = producao.produtos.reduce((t, p) => t + p.vendido, 0);
+                return ["Total", fmt(pr, "num"), fmt(vd, "num"), vd ? fmt((pr - vd) / vd, "pct") : "—"];
+              })()}
             />
           </div>
         ) : (
@@ -441,35 +430,32 @@ export async function AbaVendas({
 
       {/* Preço, custo e margem */}
       <Card>
-        <Titulo extra="Custo = custo médio (CMC) gravado pelo Omie em cada item da nota">Preço, custo e margem por mês</Titulo>
+        <Titulo extra="Preço de custo = custo de entrada da ordem de produção no estoque do Omie">Preço, custo e margem por mês</Titulo>
         <DataTable
-          headers={["Mês", "Faturamento", "Unidades", "Preço de venda", "Markup", "Margem bruta", "Itens com custo"]}
-          rows={tabelaPreco.map((t) => {
-            const markup = t.custoUnit && t.precoComCusto ? t.precoComCusto / t.custoUnit : null;
-            const margem = t.custoUnit && t.precoComCusto ? 1 - t.custoUnit / t.precoComCusto : null;
-            const suspeito = margem != null && margem < 0;
-            return [
-              rotuloMes(t.ym),
-              money(t.valor),
-              fmt(t.q, "num"),
-              fmt(t.preco, "preco"),
-              markup == null ? "—" : `${markup.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}x`,
-              margem == null ? (
-                "—"
-              ) : (
-                <span className={cn("inline-flex items-center gap-1", suspeito ? "text-loss" : "text-gain")}>
-                  {suspeito ? <AlertTriangle size={12} aria-hidden="true" /> : null}
-                  {fmt(margem, "pct")}
-                </span>
-              ),
-              <span key="c" className="text-xs text-mist">
-                {fmt(t.cobertura, "pct")}
-              </span>,
-            ];
-          })}
+          headers={["Mês", "Faturamento", "Unidades", "Preço médio", "Preço de custo (OP)", "Markup", "Margem bruta", "Vendas com custo"]}
+          rows={tabelaPreco.map((t) => [
+            rotuloMes(t.ym),
+            money(t.valor),
+            fmt(t.q, "num"),
+            fmt(t.preco, "preco"),
+            t.custoUnit == null ? <span className="text-mist">sem OP</span> : fmt(t.custoUnit, "preco"),
+            ...markupMargem(t.custoUnit, t.precoComCusto),
+            <span key="c" className="text-xs text-mist">
+              {fmt(t.cobertura, "pct")}
+            </span>,
+          ])}
+          footer={(() => {
+            const v = tabelaPreco.reduce((s, t) => s + t.valor, 0);
+            const q = tabelaPreco.reduce((s, t) => s + t.q, 0);
+            const vc = tabelaPreco.reduce((s, t) => s + t.vCusto, 0);
+            const qc = tabelaPreco.reduce((s, t) => s + t.qCusto, 0);
+            const c = tabelaPreco.reduce((s, t) => s + t.custo, 0);
+            const cu = qc ? c / qc : null;
+            return ["Total", money(v), fmt(q, "num"), q ? fmt(v / q, "preco") : "—", cu == null ? "—" : fmt(cu, "preco"), ...markupMargem(cu, qc ? vc / qc : null), fmt(v ? vc / v : 0, "pct")];
+          })()}
         />
         {tabelaPreco.every((t) => t.custoUnit == null) ? (
-          <p className="mt-2 text-xs text-mist">O Omie só passou a gravar o custo nas notas a partir de set/2026.</p>
+          <p className="mt-2 text-xs text-mist">As ordens de produção no Omie começam em ago/2026: antes disso não há custo.</p>
         ) : null}
       </Card>
 
@@ -479,7 +465,7 @@ export async function AbaVendas({
           <Titulo extra={`${janela.rotulo} · 15 maiores`}>Maiores clientes</Titulo>
         </div>
         <DataTable
-          headers={["Cliente", "Rede", "Faturamento", "vs. ano ant.", "Notas", "Última compra"]}
+          headers={["Cliente", "Rede", "Faturamento", "vs. ano ant.", "Notas", "Quantidade", "Preço médio", "Ticket médio", "Custo (OP)", "Última compra"]}
           rows={clientes.map((c) => {
             const rede = redePorId(c.rede);
             return [
@@ -490,14 +476,51 @@ export async function AbaVendas({
               </span>,
               money(c.valor),
               <Delta key="d" v={variacao(c.valor, c.valor_ant)} sufixo="" />,
-              String(c.notas),
+              fmt(c.notas, "num"),
+              fmt(c.qtd, "num"),
+              c.qtd ? fmt(c.valor / c.qtd, "preco") : "—",
+              c.notas ? money(c.valor / c.notas) : "—",
+              c.custo == null ? <span className="text-mist">sem OP</span> : money(c.custo),
               formatDate(c.ultima),
             ];
           })}
+          footer={(() => {
+            const v = clientes.reduce((t, c) => t + c.valor, 0);
+            const va = clientes.reduce((t, c) => t + c.valor_ant, 0);
+            const n = clientes.reduce((t, c) => t + c.notas, 0);
+            const q = clientes.reduce((t, c) => t + c.qtd, 0);
+            const cu = clientes.some((c) => c.custo != null) ? clientes.reduce((t, c) => t + (c.custo ?? 0), 0) : null;
+            return [
+              `Total dos ${clientes.length}`,
+              "",
+              money(v),
+              <Delta key="d" v={variacao(v, va)} sufixo="" />,
+              fmt(n, "num"),
+              fmt(q, "num"),
+              q ? fmt(v / q, "preco") : "—",
+              n ? money(v / n) : "—",
+              cu == null ? "—" : money(cu),
+              "",
+            ];
+          })()}
         />
       </Card>
     </div>
   );
+}
+
+// Markup (preço ÷ custo) e margem bruta (1 − custo ÷ preço); margem negativa em vermelho.
+function markupMargem(custo: number | null, preco: number | null): React.ReactNode[] {
+  if (!custo || !preco) return ["—", "—"];
+  const margem = 1 - custo / preco;
+  const ruim = margem < 0;
+  return [
+    `${(preco / custo).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}x`,
+    <span key="m" className={cn("inline-flex items-center gap-1", ruim ? "text-loss" : "text-gain")}>
+      {ruim ? <AlertTriangle size={12} aria-hidden="true" /> : null}
+      {fmt(margem, "pct")}
+    </span>,
+  ];
 }
 
 function Indicador({

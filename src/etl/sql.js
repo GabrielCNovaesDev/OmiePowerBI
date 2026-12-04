@@ -155,6 +155,12 @@ const TABLES = {
     key: ["app_key", "codigo_op"],
     touch: ["synced_at"],
   },
+  estoqueMovimento: {
+    table: "fato.estoque_movimento",
+    cols: ["app_key", "id_mov", "codigo_produto_omie", "tipo", "data", "descricao", "operacao", "cod_origem", "des_origem", "quantidade", "cmc", "valor", "id_doc", "id_ajuste", "codigo_local", "cancelamento"],
+    key: ["app_key", "id_mov", "codigo_produto_omie", "tipo"],
+    touch: ["synced_at"],
+  },
 };
 
 function dedupeByKey(spec, rows) {

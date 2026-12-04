@@ -1,7 +1,7 @@
 import { AlarmClock, Info, Landmark, Receipt, Shuffle } from "lucide-react";
 import { Card, DataTable } from "@/components/ui";
 import { MarcaSelo } from "@/components/marca";
-import { BarrasLinha, Rosca } from "@/components/key-accounts/ka-charts";
+import { Colunas, Rosca } from "@/components/key-accounts/ka-charts";
 import { fmt } from "@/lib/ka-format";
 import { BarraProgresso, ContaAte } from "@/components/key-accounts/ka-ui";
 import { cn, formatDate, money } from "@/lib/format";
@@ -19,12 +19,15 @@ const MES_CURTO = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set"
 const rotuloMes = (ym: string) => `${MES_CURTO[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
 
 // Colunas do resumo da planilha: desconto contratual inclui "sem detalhe" e estornos;
-// devoluções incluem os lançamentos a verificar.
+// devoluções incluem os lançamentos a verificar. A taxa de antecipação é custo
+// financeiro: fica fora do total retido, mas sai do que entra no banco.
 function colunas(r: Record<TipoRetencao, number>) {
   const desconto = r.contratual + r.sem_detalhe + r.estorno;
   const devolucoes = r.devolucao + r.verificar;
-  return { desconto, portal: r.portal, devolucoes, antecipacao: r.antecipacao, total: desconto + r.portal + devolucoes + r.antecipacao };
+  return { desconto, portal: r.portal, devolucoes, antecipacao: r.antecipacao, total: desconto + r.portal + devolucoes };
 }
+
+const dias = (v: number) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} d`;
 
 function Pct({ v, alerta = 0.15 }: { v: number; alerta?: number }) {
   return (
@@ -63,13 +66,15 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
     },
     { notas: 0, desconto: 0, portal: 0, devolucoes: 0, antecipacao: 0, total: 0, antecipado: 0, diasPond: 0 }
   );
-  const banco = tot.notas - tot.total;
+  const banco = tot.notas - tot.total - tot.antecipacao;
   const prazo = tot.antecipado ? tot.diasPond / tot.antecipado : 0;
   const custoAnt = tot.antecipado ? tot.antecipacao / tot.antecipado : 0;
+  const custoMes = prazo ? (custoAnt / prazo) * 30 : 0;
   const naoAtribuido = rec.linhas.find((l) => l.rede === "nao_atribuido");
   const vencidosRedes = vencidos.filter((v) => v.rede !== "outros");
   const totalVencidoRedes = vencidosRedes.reduce((s, v) => s + v.valor, 0);
-  const composicao = TIPOS_RETENCAO.filter((t) => t.id !== "estorno").map((t) => ({
+  const tiposGrafico = TIPOS_RETENCAO.filter((t) => t.id !== "estorno" && t.id !== "antecipacao");
+  const composicao = tiposGrafico.map((t) => ({
     name: t.nome,
     color: t.cor,
     value: linhas.reduce((s, l) => s + l.retido[t.id], 0),
@@ -102,12 +107,12 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
         </Bloco>
         <Bloco i={3} rotulo="Recebido antecipado" icon={AlarmClock}>
           <ContaAte valor={tot.antecipado} formato="money" />
-          <p className="text-xs font-normal text-mist">prazo médio de {prazo.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} dias</p>
+          <p className="text-xs font-normal text-mist">prazo médio de {dias(prazo)}</p>
         </Bloco>
         <Bloco i={4} rotulo="Custo da antecipação">
           <ContaAte valor={custoAnt} formato="pct" />
           <p className="text-xs font-normal text-mist">
-            {money(tot.antecipacao)} · {fmt(prazo ? (custoAnt / prazo) * 30 : 0, "pct")} ao mês
+            {money(tot.antecipacao)} · {fmt(custoMes, "pct")} ao mês
           </p>
         </Bloco>
       </section>
@@ -122,7 +127,7 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
           <table className="w-full text-sm">
             <thead className="bg-header text-left text-[11px] uppercase tracking-[0.08em] text-white">
               <tr>
-                {["Rede", "Valor das notas", "Entrou no banco", "Desc. contratual", "Portal / dif. preço", "Devoluções", "Antecipação", "Total retido", "Antecipado", "Prazo méd."].map(
+                {["Rede", "Valor das notas", "Entrou no banco", "Desc. contratual", "Portal / dif. preço", "Devoluções", "Total retido", "Valor antecipado", "Prazo médio", "Taxa de antecipação", "Custo total", "Custo ao mês"].map(
                   (h) => (
                     <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">
                       {h}
@@ -137,7 +142,7 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
               ))}
               {semAcordo.length ? (
                 <tr className="bg-paper/60">
-                  <td colSpan={10} className="px-3 pb-1 pt-3 text-[11px] uppercase tracking-[0.12em] text-mist">
+                  <td colSpan={12} className="px-3 pb-1 pt-3 text-[11px] uppercase tracking-[0.12em] text-mist">
                     Sem acordo comercial (fora do total)
                   </td>
                 </tr>
@@ -154,12 +159,14 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
                 <Celula v={tot.desconto} base={tot.notas} />
                 <Celula v={tot.portal} base={tot.notas} />
                 <Celula v={tot.devolucoes} base={tot.notas} />
-                <Celula v={tot.antecipacao} base={tot.notas} />
-                <td className="px-3 py-2 tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">
                   {money(tot.total)} <Pct v={tot.notas ? tot.total / tot.notas : 0} />
                 </td>
-                <td className="px-3 py-2 tabular-nums">{money(tot.antecipado)}</td>
-                <td className="px-3 py-2 tabular-nums">{prazo.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} d</td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{money(tot.antecipado)}</td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{prazo ? dias(prazo) : "—"}</td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{money(tot.antecipacao)}</td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{tot.antecipado ? fmt(custoAnt, "pct") : "—"}</td>
+                <td className="whitespace-nowrap px-3 py-2 tabular-nums">{prazo ? fmt(custoMes, "pct") : "—"}</td>
               </tr>
             </tfoot>
           </table>
@@ -177,24 +184,28 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
         <Card>
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="text-sm font-semibold">Retenções mês a mês</h2>
-            <p className="text-xs text-mist">barras por tipo · linha = % retido sobre as notas recebidas</p>
+            <p className="text-xs text-mist">colunas empilhadas por tipo · % retido sobre as notas no eixo direito</p>
           </div>
-          <BarrasLinha
+          <Colunas
             labels={rec.mensal.map((m) => rotuloMes(m.ym))}
-            barras={TIPOS_RETENCAO.filter((t) => t.id !== "estorno").map((t) => ({
-              nome: t.nome,
-              cor: t.cor,
-              data: rec.mensal.map((m) => m.retido[t.id]),
-            }))}
-            linha={{
-              nome: "% retido",
-              cor: "#1c2430",
-              formato: "pct",
-              data: rec.mensal.map((m) => (m.notas ? colunas(m.retido).total / m.notas : null)),
-            }}
-            formatoBarras="money"
+            series={[
+              ...tiposGrafico.map((t) => ({
+                nome: t.nome,
+                cor: t.cor,
+                data: rec.mensal.map((m) => m.retido[t.id]),
+              })),
+              {
+                nome: "% retido (eixo direito)",
+                cor: "#1c2430",
+                formato: "pct" as const,
+                eixoDireito: true,
+                foraDaPilha: true,
+                data: rec.mensal.map((m) => (m.notas ? colunas(m.retido).total / m.notas : null)),
+              },
+            ]}
+            formato="money"
             empilhar
-            height={320}
+            height={340}
           />
         </Card>
         <Card>
@@ -252,7 +263,8 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
                     </p>
                     <p className="text-[11px] text-mist">
                       {formatDate(u.data)} · {r.nome}
-                      {u.rateado ? " · rateado pelos recebimentos do dia" : ""}
+                      {u.nf ? ` · NF ${u.nf}` : ""}
+                      {u.rateado ? " · atribuído pelos recebimentos do dia" : ""}
                     </p>
                   </div>
                   <span className={cn("tabular-nums", u.valor < 0 ? "text-gain" : "text-loss")}>{money(u.valor)}</span>
@@ -273,17 +285,26 @@ export async function AbaRecebiveis({ appKeys, janela }: { appKeys: string[]; ja
             identificadas pela raiz do CNPJ de cada loja.
           </li>
           <li>
-            <b>Retido</b>: lançamentos das contas DESCONTO e NFs DEVOLUÇÕES DE VENDAS. Pela descrição no Omie: “antecipação” vira taxa de
-            antecipação; “portal” ou “dif. de preço”, taxa de portal; descontos de contrato/percentual, desconto contratual; sem descrição,
-            desconto sem detalhe (somado ao contratual). Débitos na conta de devoluções são compras/devoluções de mercadoria a verificar.
+            <b>Retido</b>: lançamentos do extrato nas contas DESCONTO e NFs DEVOLUÇÕES DE VENDAS. Cada lançamento traz a NF a que se refere
+            e é ligado ao título da mesma nota e cliente.
           </li>
           <li>
-            Transferências do Santander sem cliente vão para a rede que teve recebimento no mesmo dia, rateadas pelo valor recebido quando
-            mais de uma rede recebeu.
+            <b>Tipo</b>: pela descrição no Omie (“antecipação”, “portal”/“dif. de preço”, “contrato”, “devolução”). Quando a descrição é só
+            “DESCONTO” ou está vazia, o lançamento que bate com o percentual do acordo da rede sobre a nota (Atakarejo 5%, Assaí 3,5%) é o
+            desconto contratual e o restante é taxa de antecipação. Antes de jun/2026 os lançamentos vinham somados e sem descrição: contam
+            como desconto contratual.
           </li>
           <li>
-            <b>Antecipado</b>: notas recebidas antes do vencimento; prazo médio ponderado pelo valor. Custo da antecipação = taxa ÷ valor
-            antecipado; ao mês = custo ÷ prazo × 30.
+            Lançamentos sem cliente vão para a rede pela NF citada na descrição, pelo código de fornecedor, pelo lote do mesmo dia ou, em
+            último caso, para a rede que recebeu no dia (rateado pelo valor quando mais de uma rede recebeu).
+          </li>
+          <li>
+            <b>Total retido</b> = desconto contratual + portal + devoluções. A taxa de antecipação fica à parte. <b>Entrou no banco</b> =
+            notas − total retido − taxa de antecipação.
+          </li>
+          <li>
+            <b>Antecipado</b>: notas recebidas antes do vencimento; prazo médio ponderado pelo valor. Custo total = taxa ÷ valor antecipado;
+            ao mês = custo total ÷ prazo × 30.
           </li>
         </ul>
       </details>
@@ -308,8 +329,9 @@ function Celula({ v, base }: { v: number; base: number }) {
 function LinhaRede({ l, i }: { l: LinhaRecebiveis; i: number }) {
   const r = redePorId(l.rede);
   const c = colunas(l.retido);
-  const banco = l.notas - c.total;
+  const banco = l.notas - c.total - c.antecipacao;
   const prazo = l.antecipado ? l.dias_pond / l.antecipado : 0;
+  const custo = l.antecipado ? c.antecipacao / l.antecipado : 0;
   return (
     <tr className="ka-rise border-t border-line even:bg-paper/70" style={{ animationDelay: `${i * 50}ms` }}>
       <td className="px-3 py-2">
@@ -323,12 +345,14 @@ function LinhaRede({ l, i }: { l: LinhaRecebiveis; i: number }) {
       <Celula v={c.desconto} base={l.notas} />
       <Celula v={c.portal} base={l.notas} />
       <Celula v={c.devolucoes} base={l.notas} />
-      <Celula v={c.antecipacao} base={l.notas} />
       <td className="whitespace-nowrap px-3 py-2 tabular-nums font-medium">
         {money(c.total)} {l.notas ? <Pct v={c.total / l.notas} /> : null}
       </td>
       <td className="whitespace-nowrap px-3 py-2 tabular-nums">{l.antecipado ? money(l.antecipado) : <span className="text-mist">—</span>}</td>
-      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{prazo ? `${prazo.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} d` : "—"}</td>
+      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{prazo ? dias(prazo) : "—"}</td>
+      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{c.antecipacao ? money(c.antecipacao) : <span className="text-mist">—</span>}</td>
+      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{custo ? fmt(custo, "pct") : "—"}</td>
+      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{custo && prazo ? fmt((custo / prazo) * 30, "pct") : "—"}</td>
     </tr>
   );
 }

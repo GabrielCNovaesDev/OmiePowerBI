@@ -472,7 +472,30 @@ function mapOrdemProducao(row, appKey) {
   };
 }
 
+// Movimento de estoque (ListarMovimentoEstoque). cmc = custo médio unitário no movimento.
+function mapEstoqueMovimento(row, appKey) {
+  return {
+    app_key: appKey,
+    id_mov: idOrNull(row.idMov),
+    codigo_produto_omie: idOrNull(row.idProd),
+    tipo: str(row.tipo, 10) || "",
+    data: parseOmieDate(row.dtMov),
+    descricao: str(row.descricao, 200),
+    operacao: str(row.operacao, 3),
+    cod_origem: str(row.codOrigem, 5),
+    des_origem: str(row.desOrigem, 80),
+    quantidade: num(row.qtde),
+    cmc: row.cmc == null ? null : num(row.cmc),
+    valor: row.valor == null ? null : num(row.valor),
+    id_doc: idOrNull(row.idDoc),
+    id_ajuste: idOrNull(row.idAjuste),
+    codigo_local: idOrNull(row.codigo_local_estoque),
+    cancelamento: str(row.cancelamento, 1),
+  };
+}
+
 module.exports = {
+  mapEstoqueMovimento,
   mapProduto,
   mapVendedor,
   mapNf,
