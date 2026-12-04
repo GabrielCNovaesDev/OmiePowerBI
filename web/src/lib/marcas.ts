@@ -26,7 +26,7 @@ const CLIENTES: Array<Marca & { raizes: string[] }> = [
   { nome: "Atakarejo", sigla: "AT", cor: "#1F2A6B", logo: "/logos/clientes/atakarejo.jpg", raizes: ["73849952"] },
   { nome: "Mateus", sigla: "M", cor: "#E30613", logo: "/logos/clientes/mateus.png", raizes: ["03995515"] },
   { nome: "Supermercado Bombom", sigla: "BB", cor: "#64748B", logo: "/logos/clientes/bombom.png", raizes: ["04136442"] },
-  { nome: "Ki Barato", sigla: "KB", cor: "#64748B", raizes: ["32860231"] },
+  { nome: "Ki Barato", sigla: "KB", cor: "#64748B", logo: "/logos/clientes/kibarato.png", raizes: ["32860231"] },
 ];
 
 export function marcaBanco(codigo?: string | null): Marca | null {

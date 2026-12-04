@@ -29,7 +29,7 @@ export const REDES: Rede[] = [
   { id: "assai", nome: "Assaí (Sendas)", sigla: "AS", cor: "#0D4C92", logo: "/logos/clientes/assai.png", raizes: ["06057223"], nomeRe: "SENDAS|ASSAI", contrato: true },
   { id: "mateus", nome: "Mateus", sigla: "M", cor: "#E30613", logo: "/logos/clientes/mateus.png", raizes: ["03995515"], nomeRe: "MATEUS SUPERMERCADOS", contrato: true },
   { id: "bombom", nome: "Supermercado Bombom", sigla: "BB", cor: "#7C3AED", logo: "/logos/clientes/bombom.png", raizes: ["04136442"], nomeRe: "BOMBOM" },
-  { id: "kibarato", nome: "Ki Barato", sigla: "KB", cor: "#F59E0B", raizes: ["32860231"], nomeRe: "KI BARATO", contrato: true },
+  { id: "kibarato", nome: "Ki Barato", sigla: "KB", cor: "#F59E0B", logo: "/logos/clientes/kibarato.png", raizes: ["32860231"], nomeRe: "KI BARATO", contrato: true },
   { id: "ekal", nome: "Ekal Distribuidora", sigla: "EK", cor: "#0EA5A4", logo: "/logos/clientes/ekal.png", raizes: ["28870097"], nomeRe: "EKAL DISTRIBUIDORA" },
   { id: "megga", nome: "Megga Distribuidora", sigla: "MG", cor: "#2563EB", logo: "/logos/clientes/megga.png", raizes: ["07488144"], nomeRe: "MEGGA DISTRIBUIDORA" },
   { id: "jpeixoto", nome: "J. Peixoto", sigla: "JP", cor: "#16A34A", logo: "/logos/clientes/jpeixoto.png", raizes: ["35695317"], nomeRe: "J\\.? ?PEIXOTO" },
