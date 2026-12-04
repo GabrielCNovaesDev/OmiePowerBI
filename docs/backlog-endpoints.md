@@ -26,7 +26,9 @@ Omie (Tipo → Grupo → Conta do DRE → Categoria).
 
 ## 2. Endpoints de outros módulos
 
-Confirmar nomes de métodos e paginação na documentação oficial antes de implementar.
+Nomes de métodos, filtros e campos de todos os serviços estão em
+[omie/api/README.md](omie/api/README.md) (coleta de 04/12/2026); webhooks de
+cada módulo em [webhooks-omie.md](webhooks-omie.md).
 
 | Módulo | Para quê no BI | Endpoint (a confirmar) |
 |---|---|---|

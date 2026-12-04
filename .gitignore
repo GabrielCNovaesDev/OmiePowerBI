@@ -9,3 +9,6 @@ web/node_modules/
 web/.env.local
 .vercel
 web/.vercel
+
+# Cópia dos artigos de ajuda da Omie (gerada por scripts/omie-docs/scrape-help.js)
+docs/omie/ajuda/
